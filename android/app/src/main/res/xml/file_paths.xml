@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- The core writes exported logs to <data dir>/logs/, with the data dir under filesDir. -->
+    <files-path name="logs" path="axihub/logs/" />
+    <!-- An image received from another device, put on the clipboard -->
+    <cache-path name="clip" path="clip/" />
+</paths>

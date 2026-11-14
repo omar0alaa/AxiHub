@@ -1,0 +1,3 @@
+List of discovered mdns services
+adb-0a1b2c3d-xYz9Ab	_adb-tls-connect._tcp	10.0.0.27:37013
+

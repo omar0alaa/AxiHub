@@ -1,0 +1,18 @@
+# UniFFI's binding generator, built locally so nothing has to be installed system-wide.
+# Its version must match the `uniffi` version axihub-core uses (see the root Cargo.lock).
+# The empty [workspace] keeps this crate out of the root workspace.
+[package]
+name = "uniffi-bindgen"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/main.rs"
+
+[dependencies]
+uniffi = { version = "=0.32.2", features = ["cli"] }
+
+[workspace]

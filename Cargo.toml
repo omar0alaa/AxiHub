@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["core", "cli"]
+# desktop/ and devicetools/ are standalone projects. spikes/ (local experiments, not published)
+# holds its own workspaces.
+exclude = ["desktop", "spikes"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# iroh-mdns-address-lookup 0.6.1 plus one builder option (multicast_interfaces_v4), so mDNS joins
+# and sends on the real LAN interfaces. Without it, Windows used the Hyper-V/WSL adapter.
+# See vendor/iroh-mdns-address-lookup/PATCH.md. Projects outside this workspace that depend on
+# core/ (desktop/) need the same entry in their own manifest.
+[patch.crates-io]
+iroh-mdns-address-lookup = { path = "vendor/iroh-mdns-address-lookup" }
+
+# Build used for the Android library. panic stays "unwind": UniFFI turns Rust panics into Kotlin
+# exceptions, and iroh's Android DNS fallback needs unwinding (spike S2, finding 3). The library
+# is not stripped here: the Android build strips it when packaging, and the host build is what
+# uniffi-bindgen reads its metadata from.
+[profile.android]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "debuginfo"

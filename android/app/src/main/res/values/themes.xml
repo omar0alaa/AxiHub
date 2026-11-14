@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window behind Compose, also what the system splash shows. Compose draws everything
+         else from ui/theme (the same tokens as the desktop app's tokens.css). -->
+    <color name="ground">#F3F8F7</color>
+    <color name="launcher_background">#0B3733</color>
+
+    <style name="Theme.AxiHub" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- Reads the clipboard for the tile: a window that takes focus and shows nothing. -->
+    <style name="Theme.AxiHub.Invisible" parent="Theme.AxiHub">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
+    <!-- The share sheet: translucent, so Compose draws its own scrim and panel over the sharing app. -->
+    <style name="Theme.AxiHub.Sheet" parent="Theme.AxiHub">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>

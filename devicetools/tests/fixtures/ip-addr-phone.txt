@@ -1,0 +1,4 @@
+1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever
+23: rmnet_data3    inet 100.64.0.19/28 scope global rmnet_data3\       valid_lft forever preferred_lft forever
+30: wlan0    inet 10.0.0.27/24 brd 10.0.0.255 scope global wlan0\       valid_lft forever preferred_lft forever
+33: vgate0    inet 172.31.0.202/32 scope global vgate0\       valid_lft forever preferred_lft forever

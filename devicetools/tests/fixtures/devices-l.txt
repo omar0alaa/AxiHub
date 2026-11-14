@@ -1,0 +1,4 @@
+List of devices attached
+TABLET0SERIAL001       device product:SLG-W29 model:SLG_W09 device:HWSLG transport_id:7
+adb-0a1b2c3d-xYz9Ab._adb-tls-connect._tcp device product:PJE110 model:PJE110 device:OP5CF9L1 transport_id:5
+

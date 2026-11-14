@@ -1,0 +1,69 @@
+usage: axihub-cli [options] <command>
+
+options:
+  --data-dir DIR       default: %APPDATA%\AxiHub-cli (Windows), ~/.local/share/axihub-cli
+  --name NAME          device name on first run
+  --type TYPE          desktop (default), laptop, phone, tablet
+  --port P             fixed UDP port (default: the last one, else random)
+  --local-only BOOL    set local-network-only mode (saved) before starting
+  --log LEVEL          debug, info (default), warn, error
+  --iroh-log FILTER    tracing filter for iroh's messages (default "warn")
+  --json               print events as JSON lines, exactly as the core emits them
+  --yes                answer every pairing question with yes (testing only)
+  --notif-source       act as a notification source (enables notify post/remove)
+  --mdns-service NAME  private mDNS service name (testing; real devices use axihub0)
+
+commands:
+  id                         this device's identity, settings and addresses
+  run [--secs N] [--open]    run the hub and print events; --open accepts pairing requests
+  shell [--open]             run the hub and read commands from stdin: every command below
+                             (without options before it), plus paired, nearby, ping <device>,
+                             cap <device> <capability> on|off, pair <device>,
+                             confirm <session> y|n, help, quit
+  nearby [--secs N]          list devices on the local network (default 8 s)
+  discovery [--secs N]       run N s (default 20), then print local discovery's counters
+  paired [--secs N]          list paired devices after N s of connecting (default 5)
+  pair <device>              pair by confirmation code with a nearby device
+  offer [--secs N]           print a pairing token and wait for a device to use it
+  accept <token>             pair using another device's token
+  ping <device> [--count N]  round trip to a paired device
+  unpair <device>            unpair and tell the device
+  cap <device> <capability> on|off
+  set [--set-name X] [--start-at-login BOOL]   (use --local-only BOOL for that setting)
+  logs                       export the log and print the file's path
+
+clipboard:
+  clip set <text> [--sensitive]          report a local copy (sent to every device unless sensitive)
+  clip image <file> [--mime M]           report a copied image (default image/png)
+  clip send [<device>]                   send the current local clipboard now
+  clip last                              the last content synced either way
+  clip settings [--auto-send B] [--auto-apply B] [--max-image BYTES]
+
+notifications (source; needs --notif-source):
+  notify post <key> <app_id> <title> <text> [--app-name N] [--action id:label[:input]]... [--icon file.png]
+  notify remove <key>
+  notify apps                            apps seen, with their mode
+  notify mode <app_id> sync|no_history|off
+
+notifications (any device):
+  notify list <device|self> [--all] [--query Q] [--app APP] [--limit N] [--before SEQ]
+  notify action <device> <key> <action_id> [reply text]
+  notify dismiss <device> <key>
+  notify icon <hash>                     path of a cached icon (fetched if possible)
+  notify history-apps <device|self>      apps in the stored history, with counts
+  notify silent <device> on|off          store but do not present that device's notifications
+  notify clear [<device>]                delete this device's copy of dismissed notifications
+  notify settings [--show-from-others B] [--history-days N]
+
+files, links, ring:
+  send <device> <path>... [--no-wait]    send files and folders; waits until done
+  transfers                              active and recent transfers
+  transfers clear                        forget finished transfers
+  transfer accept|decline|cancel <id>
+  files settings [--receive-dir DIR] [--auto-accept B] [--open-links B]
+  link <device> <text>
+  ring <device> [start|stop]             ask a device to ring, or stop it
+  ring ended                             this device stopped ringing: tell who asked
+
+<device> is a name, a full ID or an ID prefix of at least 6 characters; "self" is this device.
+Events (clipboard, notifications, transfers, links, ring) print as they arrive in run and shell.

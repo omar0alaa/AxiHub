@@ -1,0 +1,68 @@
+[package]
+name = "axihub-devicetools"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Bundled scrcpy and adb for AxiHub: device discovery, pairing, mirror sessions, clipboard worker control"
+publish = false
+
+# Standalone project: not part of the repository's root workspace.
+[workspace]
+
+[lib]
+name = "axihub_devicetools"
+path = "src/lib.rs"
+
+[[bin]]
+name = "axihub-dt"
+path = "src/bin/axihub-dt.rs"
+required-features = ["cli"]
+
+# Test helper: a fake adb and a fake scrcpy in one executable (it behaves as whichever
+# program it is copied to). Used only by the integration tests.
+[[bin]]
+name = "axihub-fake-tools"
+path = "src/bin/fake_tools.rs"
+required-features = ["fake-tools"]
+
+[features]
+default = ["cli", "fake-tools"]
+# The command-line front end. Embedding apps should depend with default-features = false.
+cli = ["dep:clap"]
+# The fake adb/scrcpy test helper binary.
+fake-tools = []
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "net", "io-util", "fs", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+clap = { version = "4", features = ["derive"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Pipes",
+  "Win32_System_IO",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_HiDpi",
+  "Win32_Graphics_Gdi",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 2

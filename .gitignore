@@ -1,0 +1,52 @@
+# Rust
+target/
+
+# Node
+node_modules/
+dist/
+
+# Android
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+
+# Windows packaging
+*.msix
+*.pfx
+*.cer
+
+# Local-only material, never published: the exploratory spikes (kept on disk, not in the repository).
+/spikes/
+
+# Release artifacts built on a maintainer's machine (installer, APK, checksums).
+/release/
+
+# Signing material. The release key lives outside the repository (%USERPROFILE%\.axihub\signing);
+# these patterns catch a copy that ends up in the tree by mistake.
+*.jks
+*.keystore
+*.p12
+signing.properties
+keystore.properties
+android/signing.local.properties
+
+# Note: the root vendor/ folder is not ignored. It holds patched source crates the build needs, and is committed.
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Local logs and secrets
+*.log
+.env
+
+# Design explorations and working notes: kept locally until a direction is chosen.
+/design/
+
+# Design-tool working files
+.impeccable/

@@ -1,0 +1,34 @@
+# Text files are stored and checked out with LF line endings on every platform.
+* text=auto eol=lf
+
+# Windows batch files need CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets: never convert line endings or show text diffs.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.wav binary
+*.jar binary
+*.aar binary
+*.apk binary
+*.so binary
+*.dll binary
+*.exe binary
+*.zip binary
+*.gz binary
+
+# Patched third-party crates and generated lockfiles: left out of GitHub's language
+# statistics, and lockfile diffs collapsed in pull requests.
+vendor/** linguist-vendored
+Cargo.lock linguist-generated
+desktop/pnpm-lock.yaml linguist-generated

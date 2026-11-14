@@ -1,0 +1,73 @@
+[package]
+name = "axihub-desktop"
+version = "0.4.0"
+description = "AxiHub desktop shell (Tauri 2)"
+license = "Apache-2.0"
+edition = "2021"
+# 1.88: axihub-devicetools (edition 2024, let chains).
+rust-version = "1.88"
+publish = false
+
+# Standalone: not a member of the repository's root workspace (which excludes `desktop`).
+[workspace]
+
+[lib]
+name = "axihub_desktop_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The shared core, by path. Its tokio runtime is Tauri's own (tauri::async_runtime).
+axihub-core = { path = "../../core" }
+tokio = { version = "1", features = ["sync", "time", "macros"] }
+# The computer name (the core reads only COMPUTERNAME/HOSTNAME, which are not always set).
+gethostname = "1"
+# Phase 2 platform pieces (src/platform): native file pickers, "show in folder" and opening links.
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+# Clipboard images travel as PNG; Windows hands out bitmaps (DIB) that are converted here.
+png = "0.18"
+# Phase 3: Android screen mirroring and control. The pinned scrcpy and adb bundle, the adb server,
+# device listing, pairing, mirror sessions and the clipboard worker (../../devicetools). Without
+# its CLI and test helper.
+axihub-devicetools = { path = "../../devicetools", default-features = false }
+
+# Windows platform pieces: the clipboard listener and writer, toasts with reply, and the ring
+# sound. The same `windows` version Tauri already uses, so only the extra features compile.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_UI_WindowsAndMessaging",
+  "Data_Xml_Dom",
+  "Foundation",
+  "Foundation_Collections",
+  "UI_Notifications",
+] }
+
+# `[patch.crates-io]` applies only to the workspace that declares it, so the core's patch
+# (iroh-mdns-address-lookup with the multicast-interface option) is repeated here.
+# See ../../vendor/iroh-mdns-address-lookup/PATCH.md.
+[patch.crates-io]
+iroh-mdns-address-lookup = { path = "../../vendor/iroh-mdns-address-lookup" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -1,0 +1,42 @@
+AxiHub
+Copyright 2026 Omar Khater
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository contains the following third-party material, each under its
+own licence:
+
+* vendor/iroh-mdns-address-lookup: a modified copy of iroh-mdns-address-lookup
+  0.6.1 by the n0 team (https://github.com/n0-computer/iroh-address-lookups),
+  licensed under the MIT License or the Apache License 2.0, at your option.
+  The changes are marked "AxiHub patch" and described in its PATCH.md.
+
+* vendor/swarm-discovery: a modified copy of swarm-discovery 0.6.6 by Roland
+  Kuhn (https://github.com/rkuhn/swarm-discovery), licensed under the Apache
+  License 2.0 (vendor/swarm-discovery/LICENSE.Apache_2.0). The changes are
+  marked "AxiHub patch" and described in its PATCH.md.
+
+* android/app/src/main/res/font: Hanken Grotesk, Copyright 2021 The Hanken
+  Grotesk Project Authors, and JetBrains Mono, Copyright 2020 The JetBrains
+  Mono Project Authors, both under the SIL Open Font License 1.1. The licence
+  texts are in android/app/src/main/assets/licenses.
+
+* Icon outlines in the Android app (android/app/src/main/kotlin/dev/axihub/ui/
+  theme/Icons.kt and android/app/src/main/res/drawable/ic_tile_clipboard.xml)
+  are drawn from Lucide, Copyright (c) 2026 Lucide Icons and Contributors,
+  under the ISC License. Some Lucide icons derive from Feather, Copyright (c)
+  2013-present Cole Bemis, under the MIT License. Both licence texts are in THIRD-PARTY.md.
+
+* android/app/src/main/aidl/android/content/IOnPrimaryClipChangedListener.aidl:
+  an interface from the Android Open Source Project, under the Apache License
+  2.0.
+
+* android/gradlew, android/gradlew.bat and android/gradle/wrapper: the Gradle
+  wrapper, Copyright 2015 the original authors, under the Apache License 2.0.
+
+The apps built from this repository also include third-party libraries
+obtained through Cargo, npm and Gradle, and the desktop app downloads scrcpy
+(Copyright (C) 2018 Genymobile, Copyright (C) 2018-2026 Romain Vimont, Apache
+License 2.0) with the adb and libraries its release archive contains when the
+user first asks to show an Android screen. That download is not part of
+AxiHub's distribution. THIRD-PARTY.md lists all of this with the licences.
