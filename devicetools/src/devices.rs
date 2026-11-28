@@ -219,7 +219,9 @@ pub fn dedupe_devices(devices: Vec<DeviceInfo>) -> Vec<DeviceInfo> {
         match same {
             None => out.push(d),
             Some(i) => {
-                if rank(d.connection) < rank(out[i].connection) {
+                let better = rank(d.connection) < rank(out[i].connection)
+                    || (rank(d.connection) == rank(out[i].connection) && mdns_generation(&d.serial) > mdns_generation(&out[i].serial));
+                if better {
                     let mut winner = d;
                     let loser = std::mem::replace(&mut out[i], winner.clone());
                     winner.alternate_serials.push(loser.serial.clone());
@@ -233,7 +235,51 @@ pub fn dedupe_devices(devices: Vec<DeviceInfo>) -> Vec<DeviceInfo> {
             }
         }
     }
+    // The same wireless-debugging service listed twice: after its port changes (wireless debugging
+    // switched off and on), adb lists the new advertisement as "<name> (2)" and may keep the old
+    // entry. An entry whose details could not be read (no hardware serial: it did not answer) is
+    // folded into the entry of the same service that did answer, so a dead duplicate never shows
+    // up as a separate, unknown device.
+    let mut i = 0;
+    while i < out.len() {
+        let twin = if out[i].hardware_serial.is_none() {
+            mdns_instance(&out[i].serial).and_then(|name| out.iter().position(|o| o.hardware_serial.is_some() && mdns_instance(&o.serial) == Some(name)))
+        } else {
+            None
+        };
+        match twin {
+            Some(j) => {
+                let dead = out.remove(i);
+                let j = if j > i { j - 1 } else { j };
+                out[j].alternate_serials.push(dead.serial);
+                out[j].alternate_serials.extend(dead.alternate_serials);
+            }
+            None => i += 1,
+        }
+    }
     out
+}
+
+/// The service name of a wireless-debugging serial, without adb's " (N)" suffix:
+/// `adb-XYZ-abc (2)._adb-tls-connect._tcp` -> `adb-XYZ-abc`.
+pub(crate) fn mdns_instance(serial: &str) -> Option<&str> {
+    let name = serial.strip_suffix("._adb-tls-connect._tcp")?;
+    Some(strip_generation(name).0)
+}
+
+fn strip_generation(name: &str) -> (&str, u32) {
+    if let Some(open) = name.rfind(" (")
+        && let Some(n) = name[open + 2..].strip_suffix(')').and_then(|n| n.parse::<u32>().ok())
+    {
+        return (&name[..open], n);
+    }
+    (name, 1)
+}
+
+/// Which advertisement of a wireless-debugging service this is (1 for the first, 2 for " (2)").
+/// The newest is the one the device advertises now.
+fn mdns_generation(serial: &str) -> u32 {
+    serial.strip_suffix("._adb-tls-connect._tcp").map(|n| strip_generation(n).1).unwrap_or(0)
 }
 
 fn merge_addrs(mut a: Vec<String>, b: Vec<String>) -> Vec<String> {
@@ -672,6 +718,39 @@ mod tests {
         assert_eq!(m.connection, ConnectionType::Usb);
         assert_eq!(m.alternate_serials, vec!["adb-ABC._adb-tls-connect._tcp"]);
         assert_eq!(m.addresses, vec!["10.0.0.27"]);
+    }
+
+    #[test]
+    fn a_wireless_service_listed_twice_keeps_the_newest_when_both_answer() {
+        let old = dev("adb-AB12-xYz._adb-tls-connect._tcp", Some("AB12"));
+        let new = dev("adb-AB12-xYz (2)._adb-tls-connect._tcp", Some("AB12"));
+        for list in [vec![old.clone(), new.clone()], vec![new.clone(), old.clone()]] {
+            let m = dedupe_devices(list);
+            assert_eq!(m.len(), 1);
+            assert_eq!(m[0].serial, "adb-AB12-xYz (2)._adb-tls-connect._tcp");
+            assert_eq!(m[0].alternate_serials, vec!["adb-AB12-xYz._adb-tls-connect._tcp"]);
+        }
+    }
+
+    #[test]
+    fn a_dead_duplicate_of_a_wireless_service_is_folded_into_the_live_one() {
+        // The old advertisement no longer answers, so its details (and hardware serial) are missing.
+        let dead = dev("adb-AB12-xYz._adb-tls-connect._tcp", None);
+        let live = dev("adb-AB12-xYz (2)._adb-tls-connect._tcp", Some("AB12"));
+        let usb = dev("TAB0001", Some("TAB0001"));
+        for list in [vec![dead.clone(), live.clone(), usb.clone()], vec![usb.clone(), live.clone(), dead.clone()]] {
+            let m = dedupe_devices(list);
+            assert_eq!(m.len(), 2, "{m:?}");
+            let phone = m.iter().find(|d| d.serial.contains("AB12")).unwrap();
+            assert_eq!(phone.serial, "adb-AB12-xYz (2)._adb-tls-connect._tcp");
+            assert_eq!(phone.alternate_serials, vec!["adb-AB12-xYz._adb-tls-connect._tcp"]);
+        }
+        // Dead entries of different services stay apart (nothing answered for either).
+        let m = dedupe_devices(vec![dev("adb-A-1._adb-tls-connect._tcp", None), dev("adb-B-1._adb-tls-connect._tcp", None)]);
+        assert_eq!(m.len(), 2);
+        assert_eq!(mdns_instance("adb-AB12-xYz (12)._adb-tls-connect._tcp"), Some("adb-AB12-xYz"));
+        assert_eq!(mdns_instance("10.0.0.27:5555"), None);
+        assert_eq!(mdns_generation("adb-AB12-xYz (3)._adb-tls-connect._tcp"), 3);
     }
 
     #[test]

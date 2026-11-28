@@ -5,7 +5,9 @@
 //! * [`adb`]: the adb server (started so nothing can hang, never killed unasked) and calls.
 //! * [`devices`]: list and watch devices, wireless discovery, pairing, connecting.
 //! * [`identity`]: match an adb device to its AxiHub device ID.
-//! * [`session`]: mirror sessions, input-mode switching.
+//! * [`session`]: mirror sessions in scrcpy's own window, input-mode switching.
+//! * [`embed`]: embedded sessions: the screen as an encoded stream plus typed control, for an
+//!   app that draws the screen itself.
 //! * [`worker`]: the clipboard worker on the device.
 //! * [`wireless`]: keeping wireless debugging on.
 //!
@@ -15,6 +17,7 @@
 pub mod adb;
 pub mod bundle;
 pub mod devices;
+pub mod embed;
 pub mod error;
 pub mod identity;
 pub mod parse;
@@ -36,5 +39,9 @@ pub use session::{
     SwitchReport, SwitchStrategy, VirtualDisplay, WindowGeometry,
 };
 pub use session::{IssueSeverity, Phase, ScrcpyIssue, SessionStatus};
+pub use embed::{
+    AudioPacket, Control, Embed, EmbedConfig, EmbedEnd, EmbedEndReason, EmbedEvent, EmbedOptions, EmbedPhase, EmbedStats, EmbedStatus,
+    EmbeddedSession, Leftovers, StartStep, StreamInfo, StreamProfile, TouchAction, TunnelMode, VideoItem, VideoPacket,
+};
 pub use wireless::{GrantOutcome, WirelessDebugging, WirelessSupport};
 pub use worker::{WorkerStart, WorkerStatus, WorkerStop};

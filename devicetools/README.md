@@ -23,6 +23,7 @@ cargo test
 | Devices | `devices` | List (USB and wireless) with model, Android version, API level; watch for changes; discover wireless-debugging services; pair; connect; clear problem messages. |
 | Identity | `identity` | Reads the AxiHub device ID from the app's file; falls back to matching by IP address. |
 | Mirror sessions | `session` | Start/stop a scrcpy window with every option, events, end reasons, input-mode switching that keeps the window in place. |
+| Embedded sessions | `embed` | No viewer: push and start `scrcpy-server` over adb, read the encoded video (and optionally audio), typed control (touch, mouse, keys, text, system buttons, rotation, clipboard, screen power) in touch or HID mouse mode, lifecycle, clean shutdown. See [Embedded sessions](#embedded-sessions-030). |
 | Clipboard worker | `worker` | Start, stop, status of the app's `axihub-worker` shell process. |
 | Wireless debugging | `wireless` | Read whether it is on; try the `WRITE_SECURE_SETTINGS` grant and explain the ColorOS refusal. |
 
@@ -175,6 +176,141 @@ and 16), so the file route works without the app being involved.
   monitoring". The library returns `NeedsDeveloperOption` with that wording; the app/desktop UI
   should show it. The grant itself was **not** attempted on the real devices (see verification).
 
+## Embedded sessions (0.3.0)
+
+An app that draws the device's screen itself (AxiHub's own window) uses `embed` instead of
+`session`: no scrcpy window is opened. The library starts scrcpy's own server on the device and
+hands out the stream and a control channel.
+
+```rust
+use axihub_devicetools::embed::{EmbedOptions, EmbedEvent, VideoItem, TouchAction, keycodes};
+use axihub_devicetools::embed::protocol::{Position, CopyKey, hid_buttons, hid_mods};
+
+let mut opts = EmbedOptions::new(serial);        // full profile: 1920 px, 60 fps, 8 Mbit/s, wakes the screen
+// EmbedOptions::preview(serial)                  // thumbnails: 480 px, 15 fps, 0.8 Mbit/s, does not wake the device
+opts.input_mode = InputMode::Touch;               // or Mouse (HID mouse and keyboard on the device)
+opts.turn_screen_off = false;                     // turn the device's display off once streaming
+let session = adb.embed().start(opts).await?;     // returns at once; push, tunnel and start run in the background
+let mut events = session.subscribe();             // Starting{step}, Ready, FirstFrame, Resized, InputMode, ScreenPower, DeviceScreen{awake}, Clipboard, Log, Issue, Ended
+let mut video = session.take_video().unwrap();    // mpsc::Receiver<VideoItem>
+let info = session.wait_ready(Duration::from_secs(15)).await?;   // device name, codec, tunnel used
+while let Some(item) = video.recv().await {
+    match item {
+        VideoItem::Session { width, height, .. } => { /* new size: first, then after every rotation */ }
+        VideoItem::Packet(p) => { /* p.config (SPS/PPS), p.key_frame, p.pts_us, p.data (Annex B), p.received_unix_ms, p.seq */ }
+    }
+}
+let c = session.control();                        // cheap clone; methods return at once
+c.touch(TouchAction::Down, 0, Position { x, y, frame_width: w, frame_height: h }, 1.0)?;   // also Move, Up, Cancel; pointer ids tell fingers apart
+c.scroll(pos, 0.0, -1.0)?;  c.key(KeyAction::Down, keycodes::ENTER, 0, 0)?;  c.text("hello")?;
+c.back()?; c.home()?; c.app_switch()?; c.power()?; c.volume_up()?; c.rotate()?;
+c.set_screen_power(false)?;                       // display off, still mirroring; the server turns it on again at the end
+c.set_clipboard("text", false).await?;            // waits for the device's acknowledgement
+let text = c.get_clipboard(CopyKey::None).await?;
+c.set_input_mode(InputMode::Mouse)?;              // instant: creates the HID devices; Touch removes them
+c.hid_mouse_move(hid_buttons::LEFT, dx, dy)?; c.hid_mouse_scroll(0, 0.0, 1.0)?; c.hid_keyboard(hid_mods::LEFT_SHIFT, &[0x04])?;
+c.request_key_frame()?;                           // a fresh configuration and key frame (for a decoder that joins late)
+let end = session.stop().await;                   // EmbedEnd { reason, message, issues, stats }
+let left = session.leftovers().await?;            // diagnostics: server process, forward, reverse, server file
+```
+
+**What a decoder gets.** The device's encoder output as it is: H.264 (the default; H.265, AV1,
+VP8, VP9 are selectable) in Annex B, a configuration packet before the first frame and after every
+size change, key-frame flags, presentation timestamps in microseconds from the start of the
+capture, a sequence number (gaps show drops) and the time the packet was read. A size change
+(rotation, folding) arrives in order in the stream as `VideoItem::Session`, followed by a new
+configuration and a key frame. When the consumer falls behind (the queue, 120 items by default,
+is full), packets are dropped until the next key frame and a key frame is requested, so the
+stream never resumes with a frame that depends on a dropped one. A consumer that takes the stream
+late gets the stream from the start of the queue and a key frame is requested;
+`current_stream_head()` returns the last size and configuration for one that joins a running
+stream (the desktop shell uses it for every new viewer).
+
+**Input modes.** Touch: pointer events are injected as fingers (multi-touch with pointer ids and
+pressure; `Control::mouse` injects as a mouse with hover and buttons when wanted) and keys as
+Android key events. Mouse: a HID mouse (relative motion, 5 buttons, wheel, horizontal pan) and a
+HID boot keyboard are created on the device through scrcpy's UHID messages; the device shows a
+pointer and text selection works as on a computer. Unlike the viewer session, switching modes
+does not restart anything: it creates or removes the HID devices (releasing anything held first).
+
+**Lifecycle and end reasons.** `Starting { step: pushing | tunnel | launching | connecting }`,
+`Ready`, `FirstFrame`, then `Ended(EmbedEnd)` with `stopped_by_caller`, `start_failed` (with the
+device's own words when it printed an error, for example a version mismatch), `device_disconnected`
+(adb lost the device), `server_exited` (the server stopped by itself; its last error is in the
+message, for example an encoder failure) or `connection_lost`. Dropping the last
+`EmbeddedSession` clone stops the session; `Control` clones do not keep it alive.
+
+**How it works, and why it coexists with viewer sessions.**
+
+1. The adb server is used through its own socket protocol (`embed/adbwire.rs`), not by running
+   `adb`: opening `host:transport:<serial>` doubles as the online check (unauthorised, offline and
+   missing devices give the usual errors), `sync:` pushes the server, `shell:` starts it, and
+   `reverse:` / `host-serial:...:forward` make the tunnel. On Windows each `adb.exe` run costs tens
+   of milliseconds and holds the spawn lock; over the socket the whole start is a few round trips,
+   and the server's shell lives exactly as long as a socket the library owns.
+2. Each session has its own random 31-bit id (`scid`), its own socket name on the device
+   (`scrcpy_<scid>`) and its own server file (`/data/local/tmp/axihub-scrcpy-<scid>.jar`). scrcpy's
+   viewer uses `scrcpy-server.jar` and its own id, so an embedded session and a pop-out viewer
+   window (or two embedded sessions in different profiles) never touch each other's files or
+   sockets. scrcpy's clean-up process deletes the file as soon as the server runs.
+3. The tunnel is reverse (the computer listens on 127.0.0.1, the device connects; no polling),
+   falling back to forward (the computer connects; the server's dummy byte tells a real
+   connection from adb accepting for nothing) when the device refuses reverse. It is removed as
+   soon as the sockets are connected, so no adb forward or reverse outlives the start.
+4. The server command line is scrcpy's (`app_process / com.genymobile.scrcpy.Server 5.0.1
+   scid=... log_level=info video_codec=h264 max_size=... max_fps=... video_bit_rate=... audio=false
+   clipboard_autosync=false ...`, see `build_server_command`). Its version must equal the
+   bundle's; the library takes it from the bundle (`v5.0.1`).
+5. Stopping closes the sockets; scrcpy's server exits by itself when they close. If it is still
+   there after `stop_grace` (1.5 s), the library kills exactly that server: `pkill -f
+   'scid=[x]xxxxxxx'` (the bracket keeps the pattern from matching the shell running it). A
+   leftover server file is removed. `leftovers()` checks all of this afterwards.
+
+The protocol (`embed/protocol.rs`) follows scrcpy's `doc/develop.md` and its sources at v5.0.1:
+12-byte session and media headers (session flag, configuration flag, key-frame flag, 61-bit PTS,
+size), the 64-byte device name, codec ids, control messages (all 22 types; touch, scroll, keys,
+text, back or screen on, panels, clipboard get and set, display power, rotation, UHID create,
+input and destroy, start app, reset video, resize display) and device messages (clipboard,
+clipboard acknowledgement, UHID output). The protocol is internal to scrcpy and changes between
+releases; the module matches the pinned server only.
+
+**Options.** `profile` (`max_size`, `max_fps`, `video_bit_rate`), `video_codec`, `video_encoder`,
+`audio` (off by default; the packets are then available from `take_audio()`), `control`,
+`input_mode`, `turn_screen_off`, `stay_awake` (changes a global setting for the session, restored
+by scrcpy), `power_on` (wake the screen at start; off in the preview profile), `power_off_on_close`,
+`clipboard_autosync` (off: AxiHub syncs clipboards itself, and with it on `get_clipboard` only
+answers COPY/CUT requests), `display_id`, `tunnel`, `server_args` (extra `key=value`),
+`video_queue`, `server_version`. Timeouts in `EmbedConfig` (connect 15 s, stop grace 1.5 s, adb
+round trip 10 s).
+
+**Command line.** `axihub-dt embed SERIAL [--preview] [--duration S] [--forward] [--no-power-on]
+[--volume-test] [--swipe-test] [--screen-off-test] [--mouse-test] [--clipboard-get-test]
+[--max-size N --max-fps F --bit-rate B]` streams without decoding, prints time to ready and to the
+first frame, frame rate and bit rate over the window, the optional input tests (each timed from
+the input to the next frame received), the end and the leftovers check. Serials and device names
+are left out of its report.
+
+**Fake device.** `axihub-fake-device --port N --serial S --portrait FILE [--landscape FILE]
+[--fps F]` (feature `fake-tools`) is a fake adb server with one device whose fake scrcpy server
+streams real H.264 elementary streams (for example from ffmpeg's `testsrc2` with `-bf 0 -f h264`)
+in a loop, switches to the landscape file on `RotateDevice`, restarts at the key frame on
+`ResetVideo`, answers clipboard requests, and prints every control message as JSON. The desktop
+app can be pointed at it in debug builds to test live screens without a phone.
+
+## Changes in 0.3.0
+
+- **`embed`: embedded sessions** (above), with `embed::protocol` (scrcpy 5.0.1 wire formats, HID
+  report descriptors and reports) and `embed::keycodes`. Root re-exports: `Embed`, `EmbedOptions`,
+  `EmbeddedSession`, `Control`, `EmbedEvent`, `EmbedEnd`, `EmbedEndReason`, `EmbedStats`,
+  `EmbedStatus`, `EmbedPhase`, `StreamProfile`, `StreamInfo`, `TunnelMode`, `TouchAction`,
+  `VideoItem`, `VideoPacket`, `AudioPacket`, `Leftovers`, `StartStep`, `EmbedConfig`.
+- `axihub-dt embed` and the `axihub-fake-device` test helper.
+- From the real devices: device serials containing a space (a re-advertised wireless-debugging
+  service, `name (2)`) are parsed whole; two entries of one wireless service are merged (newest
+  preferred; one that does not answer is folded into the one that does); embedded sessions report
+  whether the device's screen is on (`device_awake`, `EmbedEvent::DeviceScreen`).
+- New dependency: `bytes` (already one of tokio's), so packets reach several consumers without copies.
+
 ## Changes in 0.2.0
 
 Requests from the desktop app. **All of them were tested against the fake adb and scrcpy only** (nothing was run against the user's devices or real scrcpy windows; see [Verified](#verified-and-where)).
@@ -269,7 +405,32 @@ grant SERIAL                             WRITE_SECURE_SETTINGS grant (changes th
 
 ## Tests
 
-`cargo test` runs 92 tests (75 before 0.2.0):
+`cargo test` runs 135 tests (92 before 0.3.0).
+
+New in 0.3.0, for embedded sessions:
+
+- Unit tests (`embed::protocol`, `embed::adbwire`, `embed`): session and media headers (layout,
+  flags, 61-bit timestamps), reading a stream across any split and rejecting oversized packets,
+  bad sizes and session headers on audio, the device name field, device messages parsed one byte
+  at a time, every control message's bytes (the touch, scroll, key, text, clipboard and UHID cases
+  use the same values as scrcpy's own serialisation tests, so the expected bytes can be compared
+  with theirs), text cut at a character boundary, fixed-point conversions, splitting a control
+  byte stream, HID mouse reports (motion over 127 split into steps) and keyboard reports (roll-over,
+  out-of-range usages), the report descriptors, shell quoting, transport errors mapped to device
+  errors, the server command line for every option, ids, and the version taken from the bundle.
+- `tests/embed.rs`, 15 end-to-end tests against an in-process fake adb server and fake scrcpy
+  server: a whole session (stream order, options on the command line, tunnel removed once
+  connected, every control method's bytes on the device side, both input modes, clipboard set
+  with acknowledgement and get, events, stop with no process, tunnel or file left, and no kill
+  needed), the fallback to a forward tunnel, reverse-only failing cleanly, a rotation arriving in
+  order, an encoder failure ending as `server_exited` with the device's message, a device
+  disappearing as `device_disconnected`, an unknown device, a version mismatch reported in the
+  device's words, a slow consumer losing frames only until a key frame (and a key frame being
+  requested), a server that ignores the close killed by its id while a second session on the same
+  device carries on, dropping the last handle, a late consumer getting a fresh key frame, a server
+  that never connects timing out and being removed, stopping during the start, and audio.
+
+Before 0.3.0:
 
 - Unit tests: parsers against output captured from the real devices (`tests/fixtures`) and edge
   cases, the session state machine (every transition and end reason), scrcpy argument building,
@@ -324,10 +485,90 @@ three full runs in a row on an idle machine and failed intermittently while the 
 | 0.2.0: `ensure_server` started/replaced, watcher restart control and events, device-details cache, `restart_with`, `bring_to_front`, HarmonyOS and unsupported wireless debugging, the `DeviceNotReady` wording | Integration tests against the fake adb and scrcpy (a probe that records the raise request stands in for the window). Nothing was run against the user's devices, a real adb server or a real scrcpy window | Fake only |
 | Windows `bring_to_front` | Compiles; no real window was raised | Unverified |
 | HarmonyOS detection | The property `hw_sc.build.platform.version` as reported from the field; the `hw_sc.build.os.enable` guard is unverified; the fixtures hold invented values for both | Partly unverified |
+| 0.3.0 embedded sessions: protocol, lifecycle, both tunnels, control, clean-up | The 15 fake-server tests above; and `axihub-dt embed` and the desktop app against `axihub-fake-device` streaming real H.264 from ffmpeg (30 fps 1080 x 2400, rotation, two viewers on one stream, leftovers clean) | Verified against fakes |
+| 0.3.0 embedded sessions on real devices | Phone (wireless) and tablet (USB): start, stream, touch, keys, mouse mode, screen off/on, capture resets, sound, two devices at once, beside pop-out viewer windows, clean shutdown. See "Embedded sessions on the real devices" below | Verified (Windows); a wireless drop mid-session not seen |
 | Linux x86-64 | `cargo check --target x86_64-unknown-linux-gnu` of the library compiles (with the download function stubbed out because `ring` needs a Linux C compiler). Nothing was run: bundle, adb start, orphan protection (`PR_SET_PDEATHSIG`), window handling | **Unverified** |
 | Window geometry on Linux | Not implemented (no window API); the session falls back to the geometry it started with and to scrcpy's log line for "window open" | Unverified |
 
+### Embedded sessions on the real devices
+
+Run on 2026-11-14 with `axihub-dt embed` (the engine alone, no decoding) on the OnePlus phone
+(Android 16, wireless debugging) and the HUAWEI tablet (HarmonyOS 4.3, Android 12, USB). Both were
+locked; the phone was also in use by its owner part of the time (see "Input" below). The numbers
+measured inside the desktop app (decoding, latency on the PC, CPU) are in the desktop README.
+
+| | Phone, wireless | Tablet, USB |
+|---|---|---|
+| Ready (pushed, started, connected) | 0.43 to 0.86 s awake; 2.0 to 3.2 s when it had to wake from doze | 0.58 to 0.80 s |
+| First frame | 0.56 to 1.3 s awake; 2.4 to 3.6 s from doze | 0.71 to 1.2 s |
+| Full profile video | 872 x 1920 (the 1080 x 2376 screen scaled to 1920), H.264 High | 1920 x 1260 (landscape, scaled from 2800 x 1840), H.264 |
+| Frame rate | Follows the content: 17 to 23 fps on the lock screen, 58 to 66 fps while it animates | 59 fps on its animated lock screen |
+| Bit rate | 2.9 to 8.2 Mbit/s | 1.2 to 7.1 Mbit/s |
+| Dropped packets | 0 in every run | 0 in every run |
+| Tunnel | reverse | reverse |
+| Stop (sockets closed to server gone) | 0.15 to 0.17 s | 0.15 s |
+| Left behind after every run | nothing: `leftovers.clean`, and by hand `ps -A`, `/data/local/tmp`, `adb forward --list`, `adb reverse --list` | nothing (same checks) |
+| Sound (`--audio`) | Opus, packets flowing (silence while nothing plays) | Opus, packets flowing |
+
+- **Clean shutdown** also held when the CLI exited abruptly (an error path that skips the
+  library's stop): the server exits as soon as its sockets close, and scrcpy's clean-up process
+  ends with it. No `scrcpy` or `app_process` server was found on either device after any run.
+- **Input.** Proved on the devices' own input dispatchers (`dumpsys input`, recent events):
+  injected touches arrive as `source=TOUCHSCREEN` from the injected device (id -1), shown here
+  with a gesture that acts on nothing (finger down, a 1 % move, CANCEL); volume down/up arrive as
+  key events (and the volume panel appears in the stream); mouse mode creates a real HID mouse on
+  the phone (a UHID input device, `source=MOUSE`, `HOVER_MOVE`), and its keyboard; switching back
+  removes both. On the tablet the HID pointer showed up in the stream within 9 ms of a move while
+  it was awake; HarmonyOS does not draw a mouse pointer on its lock screen. Screen off and on while
+  streaming worked on both (frames continued after it came back). Reading the clipboard answered
+  on the tablet; on the phone the server sent nothing (scrcpy's server only answers when the
+  device returns text: an empty clipboard, or Android 16 refusing the read), and the call timed
+  out after 2 s as designed.
+- **The tablet's encoder.** Unlike the stock viewer earlier (one capture error at start), no
+  session here logged a capture or encoding error (more than ten sessions). Five capture resets in
+  a row (`--reset-test 5`; each is what a viewer joining a running stream causes) gave five new
+  sessions and key frames, the device logging only "Video capture reset", no drops.
+- **Latency.** A clean input-to-picture time needs a screen that is still between inputs; both
+  devices kept producing frames (the tablet's lock screen animates at 60 fps; the phone was in use
+  or animating), so `--key-latency-probe` and `--mouse-latency-probe` found no still moment. What
+  was seen: on the phone's lock screen at 17 fps, the frame after a volume key arrived 13 to 80 ms
+  after the key was sent, an upper bound that includes the device's rendering, capture, encoding
+  and Wi-Fi. The desktop README gives the part on the PC (about 2 ms).
+- **Mouse mode lag on the tablet** (the user's earlier impression with the stock viewer) could not
+  be measured without unlocking the tablet. What changes with this engine: switching modes is
+  instant (no restart), motion is sent once per animation frame from the web view, and the HID
+  path is the same as the viewer's.
+- **A device listed twice.** After wireless debugging was switched off and on, adb listed the phone
+  as `adb-<name>._adb-tls-connect._tcp` and `adb-<name> (2)._adb-tls-connect._tcp`. Two defects
+  showed up and are fixed: the device list parser cut serials at the space (the second entry
+  became an unknown USB device), and duplicates of one wireless service were not merged when one
+  of them did not answer. Now the serial keeps its space, both entries of one service are merged
+  (the newest advertisement is preferred when both answer, and an entry that does not answer is
+  folded into the one that does, as an alternate serial). Tests: `devices_edge_cases`,
+  `a_wireless_service_listed_twice_keeps_the_newest_when_both_answer`,
+  `a_dead_duplicate_of_a_wireless_service_is_folded_into_the_live_one`.
+- **A device whose screen goes off** sends no frames, so a viewer saw a frozen picture (and a
+  thumbnail of a sleeping device nothing at all). Sessions now ask the device after 2 s without a
+  frame (`dumpsys power`, at most every 3 s while quiet) and report `EmbedStatus::device_awake`
+  and `EmbedEvent::DeviceScreen { awake }`; frames arriving set it back to awake. Seen on the
+  phone: reported asleep a few seconds after it dozed. Test:
+  `a_device_whose_screen_goes_off_is_reported_and_frames_mark_it_awake`.
+- **Not tested on the devices:** wireless debugging dropping in the middle of a session (it did
+  not happen, and it was not to be switched off on purpose; the fake-server test covers a device
+  disappearing), virtual displays, codecs other than H.264.
+
+Commands used (all in `axihub-dt embed`): `--volume-test`, `--touch-cancel-test`, `--mouse-test`,
+`--screen-off-test`, `--clipboard-get-test`, `--reset-test N`, `--key-latency-probe N`,
+`--mouse-latency-probe N`, `--audio`, `--power-off-on-close` (puts a device that was asleep back to
+sleep at the end), `--no-power-on`, `--preview`.
+
 ## Known limits
+
+- Embedded sessions: sound is delivered as Opus packets (`take_audio`); the desktop shell and the
+  web player decode and play it. Only one capture of a device's sound works at a time. Only H.264
+  video is exercised end to end.
+  The fake device cannot rescale, so the preview profile's frame size against it comes from the
+  file it streams.
 
 - Window position/size is only read back on Windows. Elsewhere a switch reuses the start options'
   geometry (or lets scrcpy choose).

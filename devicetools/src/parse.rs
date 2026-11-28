@@ -17,6 +17,15 @@ pub struct RawDevice {
     pub usb_path: Option<String>,
 }
 
+/// The first word of every state adb prints in `adb devices` (adb's connection state names).
+fn is_state_word(w: &str) -> bool {
+    matches!(
+        w,
+        "device" | "offline" | "unauthorized" | "authorizing" | "connecting" | "bootloader" | "recovery" | "rescue" | "sideload" | "host"
+            | "unknown" | "no" | "detached"
+    )
+}
+
 pub fn parse_devices(text: &str) -> Vec<RawDevice> {
     let mut v = Vec::new();
     for line in text.lines() {
@@ -24,8 +33,16 @@ pub fn parse_devices(text: &str) -> Vec<RawDevice> {
         if line.is_empty() || line.starts_with('*') || line.starts_with("List of devices") {
             continue;
         }
-        let mut it = line.split_whitespace();
-        let Some(serial) = it.next() else { continue };
+        // The serial may contain spaces: adb lists a re-advertised wireless-debugging service as
+        // "adb-XYZ-abc (2)._adb-tls-connect._tcp". It is everything before the first word that
+        // starts an adb state.
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let state_at = words.iter().skip(1).position(|w| is_state_word(w)).map(|p| p + 1).unwrap_or(1);
+        if state_at >= words.len() {
+            continue;
+        }
+        let serial = words[..state_at].join(" ");
+        let it = words[state_at..].iter().copied();
         let mut state_words = Vec::new();
         let (mut model, mut product, mut transport_id, mut usb_path) = (None, None, None, None);
         let mut in_kv = false;
@@ -53,7 +70,7 @@ pub fn parse_devices(text: &str) -> Vec<RawDevice> {
             continue;
         }
         v.push(RawDevice {
-            serial: serial.to_string(),
+            serial,
             state: state_words.join(" "),
             model,
             product,
@@ -233,9 +250,15 @@ mod tests {
                  10.0.0.20:41234     device product:CPH2573 model:CPH2573 device:OP5D0DL1 transport_id:1\n\
                  adb-XYZ-abc._adb-tls-connect._tcp unauthorized transport_id:2\n\
                  0123456789     no permissions; see [http://developer.android.com/tools/device.html] usb:1-2\n\
-                 ABCD offline transport_id:9\n\n";
+                 ABCD offline transport_id:9\n\
+                 adb-XYZ-abc (2)._adb-tls-connect._tcp device product:P1 model:M1 device:D1 transport_id:4\n\n";
         let v = parse_devices(t);
-        assert_eq!(v.len(), 4);
+        assert_eq!(v.len(), 5);
+        // A re-advertised wireless-debugging service: the serial keeps its space.
+        assert_eq!(v[4].serial, "adb-XYZ-abc (2)._adb-tls-connect._tcp");
+        assert_eq!(v[4].state, "device");
+        assert_eq!(v[4].transport_id.as_deref(), Some("4"));
+        assert_eq!(v[1].serial, "adb-XYZ-abc._adb-tls-connect._tcp");
         assert_eq!(v[0].state, "device");
         assert_eq!(v[1].state, "unauthorized");
         assert_eq!(v[2].state, "no permissions; see [http://developer.android.com/tools/device.html]");

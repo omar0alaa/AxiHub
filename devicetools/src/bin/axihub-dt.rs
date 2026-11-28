@@ -82,6 +82,9 @@ enum Cmd {
     Identity { serial: String },
     /// Open a mirror window.
     Mirror(MirrorArgs),
+    /// Run an embedded session (no window): print stream statistics, optionally prove the
+    /// input path with harmless events, stop, and check nothing was left behind.
+    Embed(EmbedArgs),
     /// Control the clipboard worker on a device.
     Worker {
         #[arg(value_parser = ["start", "stop", "status"])]
@@ -133,6 +136,70 @@ struct MirrorArgs {
     /// Extra scrcpy argument (repeatable).
     #[arg(long = "arg")]
     extra: Vec<String>,
+}
+
+#[derive(clap::Args)]
+struct EmbedArgs {
+    serial: String,
+    /// The low-resolution thumbnail profile (480 px, 15 fps) instead of the full one.
+    #[arg(long)]
+    preview: bool,
+    /// Seconds to stream after the tests, for the frame rate and bit rate.
+    #[arg(long, default_value_t = 8)]
+    duration: u64,
+    /// Use an adb forward tunnel instead of reverse.
+    #[arg(long)]
+    forward: bool,
+    /// Also forward the device's audio (Opus) and report how much arrived.
+    #[arg(long)]
+    audio: bool,
+    /// Do not wake the device's screen at start.
+    #[arg(long)]
+    no_power_on: bool,
+    /// Turn the device's screen off when the session ends (puts a device that was asleep back).
+    #[arg(long)]
+    power_off_on_close: bool,
+    /// Prove the key path: volume down then volume up, timing each until the next frame.
+    #[arg(long)]
+    volume_test: bool,
+    /// Prove the touch path: a short upward drag in the lower middle of the screen (too short
+    /// to unlock a lock screen).
+    #[arg(long)]
+    swipe_test: bool,
+    /// Prove the touch path without acting on anything: a finger down in the middle, a 1 % move,
+    /// then CANCEL (Android delivers a cancelled gesture to no click or scroll handler).
+    #[arg(long)]
+    touch_cancel_test: bool,
+    /// Mouse-mode latency: N times, wait until the screen has been still for 300 ms, move the HID
+    /// mouse pointer 10 px (alternating left and right) and time the next frame. Only meaningful
+    /// when the screen goes still between moves (static content).
+    #[arg(long)]
+    mouse_latency_probe: Option<u32>,
+    /// End-to-end latency from a key: N pairs of volume down / volume up (the volume ends where it
+    /// started). Before each press, wait until the screen has been still for 400 ms, then time the
+    /// frame that shows the volume panel's change.
+    #[arg(long)]
+    key_latency_probe: Option<u32>,
+    /// Ask for a fresh key frame N times, 1 s apart (each restarts the device's capture, as a
+    /// viewer joining a running stream does), and count the new configurations that arrive.
+    #[arg(long)]
+    reset_test: Option<u32>,
+    /// Turn the device's display off for 2 s while streaming, then on again.
+    #[arg(long)]
+    screen_off_test: bool,
+    /// Switch to mouse mode (HID mouse and keyboard on the device), move the pointer a little
+    /// and back, switch back to touch.
+    #[arg(long)]
+    mouse_test: bool,
+    /// Ask for the device clipboard and print only its length.
+    #[arg(long)]
+    clipboard_get_test: bool,
+    #[arg(long)]
+    max_size: Option<u16>,
+    #[arg(long)]
+    max_fps: Option<f32>,
+    #[arg(long)]
+    bit_rate: Option<u32>,
 }
 
 fn default_tools_dir() -> PathBuf {
@@ -356,6 +423,7 @@ async fn main() {
             Err(e) => fail(e),
         },
         Cmd::Mirror(m) => run_mirror(adb, m, cli.json).await,
+        Cmd::Embed(e) => run_embed(adb, e).await,
     }
 }
 
@@ -523,4 +591,292 @@ async fn run_mirror(adb: Adb, m: MirrorArgs, json: bool) {
     }
     let _ = printer.await;
     driver.abort();
+}
+
+async fn run_embed(adb: Adb, a: EmbedArgs) {
+    use axihub_devicetools::embed::protocol::{CopyKey, Position};
+    use axihub_devicetools::embed::{EmbedEvent, EmbedOptions, TouchAction, TunnelMode, VideoItem, keycodes};
+    use axihub_devicetools::{EmbedPhase, InputMode};
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    let mut o = if a.preview { EmbedOptions::preview(&a.serial) } else { EmbedOptions::new(&a.serial) };
+    if a.forward {
+        o.tunnel = TunnelMode::Forward;
+    }
+    if a.no_power_on {
+        o.power_on = false;
+    }
+    if a.audio {
+        o.audio = true;
+    }
+    if a.power_off_on_close {
+        o.power_off_on_close = true;
+    }
+    if let Some(v) = a.max_size {
+        o.profile.max_size = v;
+    }
+    if let Some(v) = a.max_fps {
+        o.profile.max_fps = Some(v);
+    }
+    if let Some(v) = a.bit_rate {
+        o.profile.video_bit_rate = v;
+    }
+    let t0 = Instant::now();
+    let session = adb.embed().start(o).await.unwrap_or_else(|e| fail(e));
+    let mut events = session.subscribe();
+    tokio::spawn(async move {
+        while let Ok(e) = events.recv().await {
+            match &e {
+                EmbedEvent::Log { text } => eprintln!("[{:>6} ms] device: {text}", t0.elapsed().as_millis()),
+                EmbedEvent::Ended(_) => {}
+                other => eprintln!("[{:>6} ms] {}", t0.elapsed().as_millis(), serde_json::to_string(other).unwrap_or_default()),
+            }
+        }
+    });
+    let mut video = session.take_video().unwrap();
+    // Frame arrival times and sizes, for rates and the input-to-frame times.
+    #[derive(Default)]
+    struct Seen {
+        frames: Vec<(Instant, usize)>,
+        size: (u32, u32),
+        sizes: Vec<(u32, u32)>,
+    }
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let s2 = seen.clone();
+    let reader = tokio::spawn(async move {
+        while let Some(item) = video.recv().await {
+            let mut s = s2.lock().unwrap();
+            match item {
+                VideoItem::Session { width, height, .. } => {
+                    s.size = (width, height);
+                    s.sizes.push((width, height));
+                }
+                VideoItem::Packet(p) if !p.config => s.frames.push((Instant::now(), p.data.len())),
+                _ => {}
+            }
+        }
+    });
+    let info = match session.wait_ready(Duration::from_secs(20)).await {
+        Ok(i) => i,
+        Err(e) => {
+            let end = session.wait().await;
+            eprintln!("{}", serde_json::to_string_pretty(&end).unwrap());
+            fail(e)
+        }
+    };
+    let first = loop {
+        if let Some(f) = seen.lock().unwrap().frames.first() {
+            break f.0;
+        }
+        if session.status().phase == EmbedPhase::Ended {
+            fail(session.wait().await.message);
+        }
+        if t0.elapsed() > Duration::from_secs(30) {
+            fail("no frame within 30 s");
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    let ttff = first.duration_since(t0).as_millis();
+    let c = session.control();
+    let (w, h) = seen.lock().unwrap().size;
+    let at = |fx: f64, fy: f64| Position { x: (w as f64 * fx) as i32, y: (h as f64 * fy) as i32, frame_width: w as u16, frame_height: h as u16 };
+    let mut tests = serde_json::Map::new();
+    // Time from sending an input until the next frame arrives.
+    let next_frame_after = |since: Instant| {
+        let s = seen.clone();
+        async move {
+            for _ in 0..1000 {
+                if let Some(f) = s.lock().unwrap().frames.iter().find(|f| f.0 > since) {
+                    return Some(f.0.duration_since(since).as_millis() as u64);
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            None
+        }
+    };
+    let quiet = |ms: u64| tokio::time::sleep(Duration::from_millis(ms));
+    if a.volume_test {
+        quiet(1500).await;
+        let t = Instant::now();
+        c.press(keycodes::VOLUME_DOWN).unwrap_or_else(|e| fail(e));
+        let down = next_frame_after(t).await;
+        quiet(1500).await;
+        let t = Instant::now();
+        c.press(keycodes::VOLUME_UP).unwrap_or_else(|e| fail(e));
+        let up = next_frame_after(t).await;
+        tests.insert("volume_down_to_next_frame_ms".into(), serde_json::json!(down));
+        tests.insert("volume_up_to_next_frame_ms".into(), serde_json::json!(up));
+        quiet(1500).await;
+    }
+    if a.swipe_test {
+        quiet(800).await;
+        let t = Instant::now();
+        // A 4 % drag: far below what any lock screen takes as an unlock.
+        c.touch(TouchAction::Down, 0, at(0.5, 0.80), 1.0).unwrap();
+        for i in 1..=4 {
+            quiet(16).await;
+            c.touch(TouchAction::Move, 0, at(0.5, 0.80 - 0.01 * i as f64), 1.0).unwrap();
+        }
+        c.touch(TouchAction::Up, 0, at(0.5, 0.76), 1.0).unwrap();
+        tests.insert("swipe_to_next_frame_ms".into(), serde_json::json!(next_frame_after(t).await));
+        quiet(1500).await;
+    }
+    if a.touch_cancel_test {
+        quiet(500).await;
+        c.touch(TouchAction::Down, 0, at(0.5, 0.5), 1.0).unwrap();
+        quiet(30).await;
+        c.touch(TouchAction::Move, 0, at(0.5, 0.51), 1.0).unwrap();
+        quiet(30).await;
+        c.touch(TouchAction::Cancel, 0, at(0.5, 0.51), 1.0).unwrap();
+        tests.insert("touch_cancel_sent_at_ms".into(), serde_json::json!(t0.elapsed().as_millis() as u64));
+        quiet(800).await;
+    }
+    if let Some(n) = a.mouse_latency_probe {
+        c.set_input_mode(InputMode::Mouse).unwrap();
+        quiet(1000).await;
+        let mut times = Vec::new();
+        let mut not_still = 0;
+        for i in 0..n {
+            // Wait for 300 ms without a frame (at most 3 s).
+            let start = Instant::now();
+            let still = loop {
+                let last = seen.lock().unwrap().frames.last().map(|f| f.0);
+                if last.is_none_or(|l| l.elapsed() >= Duration::from_millis(300)) {
+                    break true;
+                }
+                if start.elapsed() > Duration::from_secs(3) {
+                    break false;
+                }
+                quiet(10).await;
+            };
+            if !still {
+                not_still += 1;
+                continue;
+            }
+            let t = Instant::now();
+            c.hid_mouse_move(0, if i % 2 == 0 { 10 } else { -10 }, 0).unwrap();
+            if let Some(ms) = next_frame_after(t).await {
+                times.push(ms);
+            }
+        }
+        c.set_input_mode(InputMode::Touch).unwrap();
+        times.sort();
+        let pick = |q: f64| times.get(((times.len() as f64 - 1.0) * q).round() as usize).copied();
+        tests.insert(
+            "mouse_latency_probe".into(),
+            serde_json::json!({ "samples": times.len(), "screen_never_still": not_still, "min_ms": times.first(), "median_ms": pick(0.5), "p90_ms": pick(0.9), "max_ms": times.last() }),
+        );
+        quiet(800).await;
+    }
+    if let Some(n) = a.key_latency_probe {
+        let mut times = Vec::new();
+        let mut not_still = 0;
+        for _ in 0..n {
+            for key in [keycodes::VOLUME_DOWN, keycodes::VOLUME_UP] {
+                let start = Instant::now();
+                let still = loop {
+                    let last = seen.lock().unwrap().frames.last().map(|f| f.0);
+                    if last.is_none_or(|l| l.elapsed() >= Duration::from_millis(400)) {
+                        break true;
+                    }
+                    if start.elapsed() > Duration::from_secs(4) {
+                        break false;
+                    }
+                    quiet(10).await;
+                };
+                let t = Instant::now();
+                c.press(key).unwrap();
+                match (still, next_frame_after(t).await) {
+                    (true, Some(ms)) => times.push(ms),
+                    _ => not_still += 1,
+                }
+            }
+        }
+        times.sort();
+        let pick = |q: f64| times.get(((times.len() as f64 - 1.0) * q).round() as usize).copied();
+        tests.insert(
+            "key_latency_probe".into(),
+            serde_json::json!({ "samples": times.len(), "skipped": not_still, "min_ms": times.first(), "median_ms": pick(0.5), "p90_ms": pick(0.9), "max_ms": times.last(), "all_ms": times }),
+        );
+        quiet(800).await;
+    }
+    if let Some(n) = a.reset_test {
+        let before = seen.lock().unwrap().sizes.len();
+        for _ in 0..n {
+            c.request_key_frame().unwrap();
+            quiet(1000).await;
+        }
+        let after = seen.lock().unwrap().sizes.len();
+        tests.insert("reset_test".into(), serde_json::json!({ "requested": n, "new_sessions_seen": after - before }));
+    }
+    if a.screen_off_test {
+        quiet(500).await;
+        c.set_screen_power(false).unwrap();
+        quiet(2000).await;
+        let frames_before = seen.lock().unwrap().frames.len();
+        c.set_screen_power(true).unwrap();
+        quiet(1500).await;
+        tests.insert("screen_off_then_on".into(), serde_json::json!({"frames_after_turning_on": seen.lock().unwrap().frames.len() - frames_before}));
+    }
+    if a.mouse_test {
+        quiet(500).await;
+        c.set_input_mode(InputMode::Mouse).unwrap();
+        quiet(800).await;
+        let t = Instant::now();
+        for _ in 0..10 {
+            c.hid_mouse_move(0, 8, 0).unwrap();
+            quiet(16).await;
+        }
+        let moved = next_frame_after(t).await;
+        for _ in 0..10 {
+            c.hid_mouse_move(0, -8, 0).unwrap();
+            quiet(16).await;
+        }
+        quiet(500).await;
+        c.set_input_mode(InputMode::Touch).unwrap();
+        tests.insert("mouse_move_to_next_frame_ms".into(), serde_json::json!(moved));
+        quiet(800).await;
+    }
+    if a.clipboard_get_test {
+        let r = c.get_clipboard(CopyKey::None).await;
+        tests.insert(
+            "clipboard_get".into(),
+            match r {
+                Ok(t) => serde_json::json!({"ok": true, "bytes": t.len()}),
+                Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}),
+            },
+        );
+    }
+    // The measured window: `duration` seconds from now.
+    let win_start = Instant::now();
+    quiet(a.duration * 1000).await;
+    let (frames, bytes, sizes) = {
+        let s = seen.lock().unwrap();
+        let fr: Vec<_> = s.frames.iter().filter(|f| f.0 >= win_start).collect();
+        (fr.len(), fr.iter().map(|f| f.1).sum::<usize>(), s.sizes.clone())
+    };
+    let secs = win_start.elapsed().as_secs_f64();
+    let stop_t = Instant::now();
+    let end = session.stop().await;
+    let stop_ms = stop_t.elapsed().as_millis();
+    reader.abort();
+    let left = session.leftovers().await;
+    // Serials and device names are left out of the report on purpose.
+    let report = serde_json::json!({
+        "tunnel": info.tunnel,
+        "audio_codec": info.audio_codec,
+        "ready_ms": info.millis_to_ready,
+        "first_frame_ms": ttff,
+        "sizes": sizes,
+        "window_s": secs,
+        "fps": frames as f64 / secs,
+        "kbit_per_s": bytes as f64 * 8.0 / secs / 1000.0,
+        "frames_in_window": frames,
+        "tests": tests,
+        "end": { "reason": end.reason, "message": end.message, "issues": end.issues, "stats": end.stats },
+        "stop_ms": stop_ms,
+        "leftovers": match left { Ok(l) => serde_json::json!({"clean": l.is_clean(), "detail": l}), Err(e) => serde_json::json!({"error": e.to_string()}) },
+    });
+    print_json(&report);
 }
