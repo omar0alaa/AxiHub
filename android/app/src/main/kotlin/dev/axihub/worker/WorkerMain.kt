@@ -70,6 +70,8 @@ object WorkerMain {
     private var wake = true
     private var lastWake = 0L
     private val startedAt = System.currentTimeMillis()
+    /** When the last app connection ended (or the worker started): the wake loop counts from it. */
+    @Volatile private var aloneSince = System.currentTimeMillis()
     private val tsFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT)
 
     @JvmStatic
@@ -118,6 +120,7 @@ object WorkerMain {
         watcher.start(forcePoll, auditMs = audit)
         log("watching the clipboard (mode ${watcher.mode}, ${watcher.api.signatures}); listening on 127.0.0.1:$port")
         wakeApp("started")
+        startWakeLoop()
         acceptLoop(server, port)
     }
 
@@ -190,6 +193,7 @@ object WorkerMain {
             }
             clients.remove(c)
             c.close()
+            if (clients.isEmpty()) aloneSince = System.currentTimeMillis()
             log("app disconnected")
         }
     }
@@ -211,11 +215,38 @@ object WorkerMain {
         for (c in clients) c.send(json)
     }
 
+    /**
+     * Brings the app back when it goes away: an update (`install -r`) or the system stopping it
+     * ends the app's connection while this worker, a shell process, keeps running. While no app is
+     * connected it sends the wake call after 10 s, 40 s and 2 min, then every 10 min. The app's
+     * receiver starts the hub if it should run. On ColorOS this is the path that worked after an
+     * update when the update broadcast did not arrive (android/README.md).
+     */
+    private fun startWakeLoop() {
+        if (!wake) return
+        thread(name = "wake-loop", isDaemon = true) {
+            val schedule = longArrayOf(10_000, 40_000, 120_000)
+            var sent = 0
+            var lastAlone = aloneSince
+            while (true) {
+                Thread.sleep(5_000)
+                if (clients.isNotEmpty()) { sent = 0; continue }
+                if (aloneSince != lastAlone) { lastAlone = aloneSince; sent = 0 }
+                val alone = System.currentTimeMillis() - aloneSince
+                val due = if (sent < schedule.size) schedule[sent] else schedule.last() + (sent - schedule.size + 1) * 600_000L
+                if (alone >= due) {
+                    sent++
+                    wakeApp("no app connected for ${alone / 1000} s", force = true)
+                }
+            }
+        }
+    }
+
     /** Asks the app to connect: a broadcast to a receiver only the shell user (and system) may reach. */
-    private fun wakeApp(why: String) {
+    private fun wakeApp(why: String, force: Boolean = false) {
         if (!wake) return
         val now = System.currentTimeMillis()
-        if (now - lastWake < 30_000) return
+        if (!force && now - lastWake < 30_000) return
         lastWake = now
         thread(name = "wake", isDaemon = true) {
             val out = exec(

@@ -32,10 +32,30 @@ class AndroidStatusProvider(context: Context) : StatusProvider {
             batteryPercent = if (present) percent?.toUByte() else null,
             charging = if (!present || plugged == null || plugged < 0) null else plugged != 0,
             network = networkKind(app),
+            wifiName = wifiName(app),
         )
     }
 
     companion object {
+        /**
+         * The Wi-Fi network's name, only when Android hands it over. Android 10 and later give an
+         * app the SSID only with precise location (and location on), which AxiHub does not ask
+         * for: on those versions this is null and other devices show "Wi-Fi", never a guess.
+         */
+        @Suppress("DEPRECATION")
+        fun wifiName(context: Context): String? {
+            val wm = context.getSystemService(android.net.wifi.WifiManager::class.java) ?: return null
+            val raw = runCatching { wm.connectionInfo?.ssid }.getOrNull() ?: return null
+            return ssid(raw)
+        }
+
+        /** The name from WifiInfo's quoted SSID, or null for the placeholder Android gives without permission. */
+        fun ssid(raw: String): String? {
+            val s = raw.trim()
+            if (s.isEmpty() || s == "<unknown ssid>" || s == "0x") return null
+            return (if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) s.substring(1, s.length - 1) else s).takeIf { it.isNotBlank() }
+        }
+
         fun batteryPercent(level: Int, scale: Int): Int? =
             if (level < 0 || scale <= 0) null else (level * 100 / scale).coerceIn(0, 100)
 

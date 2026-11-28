@@ -24,6 +24,7 @@ import dev.axihub.core.SourceRef
 import dev.axihub.core.Transfer
 import dev.axihub.core.TransferDirection
 import dev.axihub.core.TransferItem
+import dev.axihub.core.TransferOrigin
 import dev.axihub.core.TransferState
 import dev.axihub.core.TransfersCleared
 import dev.axihub.core.CoreException
@@ -277,7 +278,7 @@ class FakeSyncGateway(
         reachable(deviceId, "the files")
         val t = Transfer(
             "t${nextTransfer++}", deviceId, TransferDirection.OUTGOING, items,
-            items.fold(0uL) { a, i -> a + i.size }, 0uL, TransferState.TRANSFERRING, null, emptyList(), now(),
+            items.fold(0uL) { a, i -> a + i.size }, 0uL, TransferState.TRANSFERRING, null, emptyList(), now(), TransferOrigin.SEND,
         )
         synchronized(lock) { transfers[t.id] = t }
         emit(HubEvent.TransferChanged(t))
@@ -301,7 +302,7 @@ class FakeSyncGateway(
     fun incoming(from: String, items: List<TransferItem>): Transfer {
         val t = Transfer(
             "t${nextTransfer++}", from, TransferDirection.INCOMING, items, items.fold(0uL) { a, i -> a + i.size }, 0uL,
-            if (fileConfig.autoAccept) TransferState.TRANSFERRING else TransferState.OFFERED, null, emptyList(), now(),
+            if (fileConfig.autoAccept) TransferState.TRANSFERRING else TransferState.OFFERED, null, emptyList(), now(), TransferOrigin.SEND,
         )
         synchronized(lock) { transfers[t.id] = t }
         emit(HubEvent.TransferChanged(t))
@@ -416,12 +417,12 @@ class FakeSyncGateway(
         val pc = devices.firstOrNull { !it.android } ?: devices.firstOrNull()
         val other = devices.firstOrNull { it.android } ?: pc
         if (pc != null) {
-            putTransfer(Transfer("demo-1", pc.id, TransferDirection.INCOMING, listOf(TransferItem("Invoice-November.pdf", 245_760uL, "application/pdf")), 245_760uL, 245_760uL, TransferState.DONE, null, emptyList(), (now - 2 * hour).toULong()))
-            putTransfer(Transfer("demo-2", pc.id, TransferDirection.OUTGOING, listOf(TransferItem("Holiday.mp4", 182_000_000uL, "video/mp4")), 182_000_000uL, 61_000_000uL, TransferState.FAILED, "${pc.name} went offline during the transfer.", emptyList(), (now - 26 * hour).toULong()))
+            putTransfer(Transfer("demo-1", pc.id, TransferDirection.INCOMING, listOf(TransferItem("Invoice-November.pdf", 245_760uL, "application/pdf")), 245_760uL, 245_760uL, TransferState.DONE, null, emptyList(), (now - 2 * hour).toULong(), TransferOrigin.SEND))
+            putTransfer(Transfer("demo-2", pc.id, TransferDirection.OUTGOING, listOf(TransferItem("Holiday.mp4", 182_000_000uL, "video/mp4")), 182_000_000uL, 61_000_000uL, TransferState.FAILED, "${pc.name} went offline during the transfer.", emptyList(), (now - 26 * hour).toULong(), TransferOrigin.SEND))
             lastClip = ClipboardContent(ClipboardKind.TEXT, "text/plain", "Meeting notes: bring the signed form and two copies of the ID", null, 61uL, pc.id, (now - 12 * min).toULong())
         }
         if (other != null) {
-            putTransfer(Transfer("demo-3", other.id, TransferDirection.OUTGOING, listOf(TransferItem("IMG_2041.jpg", 3_250_000uL, "image/jpeg"), TransferItem("IMG_2042.jpg", 2_980_000uL, "image/jpeg")), 6_230_000uL, 6_230_000uL, TransferState.DONE, null, emptyList(), (now - 30 * hour).toULong()))
+            putTransfer(Transfer("demo-3", other.id, TransferDirection.OUTGOING, listOf(TransferItem("IMG_2041.jpg", 3_250_000uL, "image/jpeg"), TransferItem("IMG_2042.jpg", 2_980_000uL, "image/jpeg")), 6_230_000uL, 6_230_000uL, TransferState.DONE, null, emptyList(), (now - 30 * hour).toULong(), TransferOrigin.SEND))
         }
         synchronized(lock) {
             for ((id, name, mode, ago) in listOf(

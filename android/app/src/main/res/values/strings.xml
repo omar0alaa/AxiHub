@@ -3,4 +3,7 @@
     <string name="app_name">AxiHub</string>
     <string name="tile_send_clipboard">Send clipboard</string>
     <string name="share_label">AxiHub</string>
+    <!-- Screen without debugging: the accessibility service as Settings lists it. -->
+    <string name="screen_input_label">AxiHub screen control</string>
+    <string name="screen_input_description">Lets a device you share your screen with tap, swipe and type here. It acts only during a screen session you accepted with the screen-capture prompt, and only on what that device sends. It reads the screen only to find the text field you are typing into, and keeps nothing.</string>
 </resources>

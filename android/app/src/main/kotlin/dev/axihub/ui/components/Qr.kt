@@ -19,8 +19,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,7 +42,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
-import dev.axihub.ui.theme.Axi
+import dev.axihub.ui.theme.Tt
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -53,15 +56,15 @@ fun encodeQr(text: String): BitMatrix = QRCodeWriter().encode(
     ),
 )
 
-/** The QR plate: dark on white in both themes, dimmed when the code has expired. */
+/** The QR plate: dark on white in both themes (a camera must read it), dimmed when expired. */
 @Composable
 fun QrCode(text: String, description: String, modifier: Modifier = Modifier, dimmed: Boolean = false) {
     val matrix = remember(text) { encodeQr(text) }
-    val c = Axi.colors
     Box(
         modifier
             .aspectRatio(1f)
-            .background(c.qrLight, Axi.md)
+            .clip(Tt.r18)
+            .background(Color.White)
             .padding(14.dp)
             .alpha(if (dimmed) 0.1f else 1f)
             .semantics { contentDescription = description },
@@ -74,8 +77,7 @@ fun QrCode(text: String, description: String, modifier: Modifier = Modifier, dim
                     if (matrix[x, y]) {
                         var run = 1
                         while (x + run < matrix.width && matrix[x + run, y]) run++
-                        // A hair of overlap avoids seams between cells on fractional pixels.
-                        drawRect(c.qrDark, Offset(x * cell, y * cell), Size(run * cell + 0.5f, cell + 0.5f))
+                        drawRect(Color(0xFF111111), Offset(x * cell, y * cell), Size(run * cell + 0.5f, cell + 0.5f))
                         x += run
                     } else {
                         x++
@@ -87,44 +89,55 @@ fun QrCode(text: String, description: String, modifier: Modifier = Modifier, dim
 }
 
 /**
- * A camera preview that reads QR codes with ZXing, entirely on the device: no Google services.
- * Calls [onResult] once with the first code found. The caller must hold the camera permission.
+ * Where a code was found, as a fraction of the camera image as it is shown (already rotated
+ * upright): the brackets spring onto it.
+ */
+data class FoundCode(val text: String, val bounds: Rect?, val imageAspect: Float)
+
+/**
+ * A camera preview that reads QR codes with ZXing, entirely on the device (no Google services:
+ * the tablet has none). Calls [onFound] once with the first code and where it was. The caller
+ * holds the camera permission. [torch] switches the light.
  */
 @Composable
-fun QrScanner(onResult: (String) -> Unit, modifier: Modifier = Modifier) {
+fun QrScanner(onFound: (FoundCode) -> Unit, modifier: Modifier = Modifier, torch: Boolean = false) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val callback = rememberUpdatedState(onResult)
+    val callback = rememberUpdatedState(onFound)
     val done = remember { AtomicBoolean(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val camera = remember { arrayOfNulls<androidx.camera.core.Camera>(1) }
 
     DisposableEffect(lifecycleOwner) {
-        val future = ProcessCameraProvider.getInstance(context)
+        val future = runCatching { ProcessCameraProvider.getInstance(context) }.getOrNull()
         var provider: ProcessCameraProvider? = null
-        future.addListener({
+        future?.addListener({
             val p = runCatching { future.get() }.getOrNull() ?: return@addListener
             provider = p
             val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-            val analysis = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
+            val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
             val reader = QRCodeReader()
             analysis.setAnalyzer(executor) { image ->
-                val text = image.use { decode(reader, it) }
-                if (text != null && done.compareAndSet(false, true)) {
-                    ContextCompat.getMainExecutor(context).execute { callback.value(text) }
+                val found = image.use { decode(reader, it) }
+                if (found != null && done.compareAndSet(false, true)) {
+                    ContextCompat.getMainExecutor(context).execute { callback.value(found) }
                 }
             }
             runCatching {
                 p.unbindAll()
-                p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                camera[0] = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                camera[0]?.cameraControl?.enableTorch(torch)
             }.onFailure { Log.w("AxiHub", "camera could not start", it) }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
             provider?.unbindAll()
             executor.shutdown()
         }
+    }
+    DisposableEffect(torch) {
+        runCatching { camera[0]?.cameraControl?.enableTorch(torch) }
+        onDispose { }
     }
     AndroidView(factory = { previewView }, modifier = modifier)
 }
@@ -135,8 +148,8 @@ private val decodeHints = mapOf(
     DecodeHintType.CHARACTER_SET to "UTF-8",
 )
 
-/** Reads the luminance plane of a camera frame; tries the inverted image too (dark-mode codes). */
-private fun decode(reader: QRCodeReader, image: ImageProxy): String? {
+/** Reads the luminance plane of a frame (and its inverse, for dark-mode codes), with where the code is. */
+private fun decode(reader: QRCodeReader, image: ImageProxy): FoundCode? {
     val plane = image.planes.firstOrNull() ?: return null
     val buffer = plane.buffer.duplicate().apply { rewind() }
     val stride = plane.rowStride
@@ -145,9 +158,21 @@ private fun decode(reader: QRCodeReader, image: ImageProxy): String? {
     val data = ByteArray(stride * height)
     buffer.get(data, 0, minOf(buffer.remaining(), data.size))
     val source = PlanarYUVLuminanceSource(data, stride, height, 0, 0, width, height, false)
+    val rotation = image.imageInfo.rotationDegrees
     for (candidate in listOf(source, source.invert())) {
         try {
-            return reader.decode(BinaryBitmap(HybridBinarizer(candidate)), decodeHints).text
+            val result = reader.decode(BinaryBitmap(HybridBinarizer(candidate)), decodeHints)
+            val pts = result.resultPoints?.filterNotNull().orEmpty()
+            val upright = pts.map { p -> rotate(p.x / width, p.y / height, rotation) }
+            val bounds = if (upright.size >= 3) {
+                // The finder patterns sit inside the code's corners; widen the box to its edge.
+                val r = Rect(upright.minOf { it.x }, upright.minOf { it.y }, upright.maxOf { it.x }, upright.maxOf { it.y })
+                val growX = r.width * 0.16f
+                val growY = r.height * 0.16f
+                Rect(r.left - growX, r.top - growY, r.right + growX, r.bottom + growY)
+            } else null
+            val aspect = if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
+            return FoundCode(result.text, bounds, aspect)
         } catch (_: NotFoundException) {
         } catch (_: com.google.zxing.ChecksumException) {
         } catch (_: com.google.zxing.FormatException) {
@@ -156,4 +181,12 @@ private fun decode(reader: QRCodeReader, image: ImageProxy): String? {
         }
     }
     return null
+}
+
+/** A point in the sensor's image (fractions) turned upright as the preview shows it. */
+private fun rotate(x: Float, y: Float, degrees: Int): Offset = when ((degrees % 360 + 360) % 360) {
+    90 -> Offset(1f - y, x)
+    180 -> Offset(1f - x, 1f - y)
+    270 -> Offset(y, 1f - x)
+    else -> Offset(x, y)
 }

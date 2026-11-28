@@ -16,4 +16,7 @@ object DebugInbox {
      * the system setting: `--es theme dark`, `light` or `system`.
      */
     val darkTheme = MutableStateFlow<Boolean?>(null)
+
+    /** The theme chosen in Settings > Appearance ("system", "light", "dark"), applied at once. */
+    val themeChanged = MutableStateFlow<String?>(null)
 }

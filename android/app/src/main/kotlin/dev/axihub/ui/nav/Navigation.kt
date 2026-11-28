@@ -1,111 +1,143 @@
 package dev.axihub.ui.nav
 
-import dev.axihub.sync.DeviceTab
-
-/** The places in the app. Devices are the top level: this device, then each paired one. */
+/**
+ * The places in the app. Devices are the top level: home is the desk, and a device's page is
+ * the device picked up from it. Everything else is pushed on top and popped by system back.
+ */
 sealed interface Destination {
-    /** Compact layout only: the list of devices and the utility entries. */
     data object Home : Destination
+
+    /**
+     * A paired device's page, at one of its papers (spec/phase3.md 1: overview, messages, calls,
+     * files), and in Messages at one conversation ([thread]). On the tablet the papers lie beside
+     * the device on one page; on the phone a paper other than the overview is its own pushed page.
+     */
+    data class Device(val id: String, val paper: String = OVERVIEW, val thread: String? = null) : Destination
+
+    /** Another device's screen, seen here (basic view: the device's own AxiHub captures it). */
+    data class Screen(val id: String) : Destination
+
+    /** A paired device's details: connection, what it shares, its drawing, pairing. */
+    data class Details(val id: String) : Destination
+
+    /** A device's notification history (this device's own id for its own history). */
+    data class History(val id: String) : Destination
+
+    /** The page for the device in your hand. */
     data object ThisDevice : Destination
-
-    /** A paired device's page, on one of its views. */
-    data class Device(val id: String, val tab: DeviceTab = DeviceTab.OVERVIEW) : Destination
     data object AddDevice : Destination
-    data object Log : Destination
+    data object Transfers : Destination
     data object Settings : Destination
-    /** First-run setup, also reachable from Settings and from the "restricted" banner. */
-    data object Setup : Destination
-    /** This device's notifying apps and their sync modes (from This device). */
-    data object NotificationApps : Destination
+    data object AppModes : Destination
+    data object Log : Destination
 
-    val isTopLevel: Boolean get() = this != Home && this != Setup && this != NotificationApps
+    /**
+     * A setup step. In the first-run flow ([flow]) the steps replace each other and end at home;
+     * opened from Settings, one step is shown and Done goes back.
+     */
+    data class Setup(val step: String = WELCOME, val flow: Boolean = true) : Destination
 
-    /** The page without its view: a device's tabs are one place in the rail. */
-    val place: Destination get() = if (this is Device && tab != DeviceTab.OVERVIEW) Device(id) else this
+    /** The device this page is about, if any. */
+    val deviceId: String? get() = when (this) {
+        is Device -> id
+        is Screen -> id
+        is Details -> id
+        is History -> id
+        else -> null
+    }
 
     fun encode(): String = when (this) {
         Home -> "home"
+        is Device -> "device:$id" + (if (paper != OVERVIEW || thread != null) ":$paper" else "") + (thread?.let { ":$it" } ?: "")
+        is Screen -> "screen:$id"
+        is Details -> "details:$id"
+        is History -> "history:$id"
         ThisDevice -> "self"
-        is Device -> if (tab == DeviceTab.OVERVIEW) "device:$id" else "device:$id:${tab.name.lowercase()}"
         AddDevice -> "add"
-        Log -> "log"
+        Transfers -> "transfers"
         Settings -> "settings"
-        Setup -> "setup"
-        NotificationApps -> "apps"
+        AppModes -> "apps"
+        Log -> "log"
+        is Setup -> "setup:$step:${if (flow) "flow" else "one"}"
     }
 
     companion object {
-        fun decode(s: String): Destination? = when {
-            s == "home" -> Home
-            s == "self" -> ThisDevice
-            s.startsWith("device:") -> {
-                val rest = s.removePrefix("device:")
-                val id = rest.substringBefore(':')
-                val tab = rest.substringAfter(':', "").let { t -> DeviceTab.entries.firstOrNull { it.name.equals(t, ignoreCase = true) } }
-                Device(id, tab ?: DeviceTab.OVERVIEW)
+        const val WELCOME = "welcome"
+        const val OVERVIEW = "overview"
+        private val PAPERS = setOf(OVERVIEW, "messages", "calls", "files")
+
+        fun decode(s: String): Destination? {
+            val head = s.substringBefore(':')
+            val rest = s.substringAfter(':', "")
+            return when (head) {
+                "home" -> Home
+                "device" -> rest.takeIf { it.isNotEmpty() }?.split(':', limit = 3)?.let { p ->
+                    // An older saved stack held a tab here ("notifications", "files"): only papers count.
+                    Device(p[0], p.getOrNull(1)?.takeIf { it in PAPERS } ?: OVERVIEW, p.getOrNull(2)?.ifEmpty { null })
+                }
+                "screen" -> rest.takeIf { it.isNotEmpty() }?.let { Screen(it) }
+                "details" -> rest.takeIf { it.isNotEmpty() }?.let { Details(it) }
+                "history" -> rest.takeIf { it.isNotEmpty() }?.let { History(it) }
+                "self" -> ThisDevice
+                "add" -> AddDevice
+                "transfers" -> Transfers
+                "settings" -> Settings
+                "apps" -> AppModes
+                "log" -> Log
+                "setup" -> Setup(rest.substringBefore(':').ifEmpty { WELCOME }, rest.substringAfter(':', "flow") != "one")
+                else -> null
             }
-            s == "add" -> AddDevice
-            s == "log" -> Log
-            s == "settings" -> Settings
-            s == "setup" -> Setup
-            s == "apps" -> NotificationApps
-            else -> null
         }
     }
 }
 
-/**
- * The back stack, as pure functions so it can be tested. In the compact layout (phone) the
- * device list is the root and every page sits on top of it; in the expanded layout (tablet)
- * the rail is always visible, so the stack holds only the selected page (plus Setup).
- */
+/** How a change of page moves (spec/android.md section 6). */
+enum class Move { PICK_UP, PUT_DOWN, PUSH, POP, REPLACE }
+
+/** The back stack, as pure functions so it can be tested. Home is always at the bottom. */
 object Navigation {
-    fun initial(compact: Boolean): List<Destination> =
-        if (compact) listOf(Destination.Home) else listOf(Destination.ThisDevice)
+    fun initial(setupSeen: Boolean): List<Destination> =
+        if (setupSeen) listOf(Destination.Home) else listOf(Destination.Setup())
 
-    fun open(stack: List<Destination>, dest: Destination, compact: Boolean): List<Destination> {
+    fun open(stack: List<Destination>, dest: Destination): List<Destination> {
         if (stack.lastOrNull() == dest) return stack
-        if (!dest.isTopLevel) {
-            return if (dest == Destination.Home) initial(compact) else stack + dest
-        }
-        return if (compact) listOf(Destination.Home, dest) else listOf(dest)
+        if (dest == Destination.Home) return listOf(Destination.Home)
+        // Opening a page that is already lower in the stack goes back to it.
+        val at = stack.indexOf(dest)
+        if (at >= 0) return stack.take(at + 1)
+        return stack + dest
     }
 
-    /** Switching a device page's view replaces the page instead of stacking views for back. */
-    fun switchTab(stack: List<Destination>, id: String, tab: DeviceTab): List<Destination> {
-        val top = stack.lastOrNull()
-        if (top !is Destination.Device || top.id != id) return stack
-        return stack.dropLast(1) + Destination.Device(id, tab)
-    }
+    /** Replaces the top page (a step within a flow). */
+    fun replace(stack: List<Destination>, dest: Destination): List<Destination> =
+        if (stack.isEmpty()) listOf(dest) else stack.dropLast(1) + dest
 
     /** The stack after the system back gesture, or null when the app should close. */
-    fun back(stack: List<Destination>, compact: Boolean): List<Destination>? {
+    fun back(stack: List<Destination>): List<Destination>? {
         if (stack.size > 1) return stack.dropLast(1)
-        if (!compact && stack.firstOrNull() != Destination.ThisDevice) return listOf(Destination.ThisDevice)
-        return null
+        // The first-run flow's first step closes the app; any other lone page goes home.
+        val only = stack.singleOrNull() ?: return null
+        return if (only == Destination.Home || (only is Destination.Setup && only.step == Destination.WELCOME)) null else listOf(Destination.Home)
     }
 
-    /** Drops pages of devices that are no longer paired (unpaired here or by the other side). */
-    fun reconcile(stack: List<Destination>, pairedIds: Set<String>, compact: Boolean): List<Destination> {
-        val kept = stack.filter { it !is Destination.Device || it.id in pairedIds }
-        return adapt(kept.ifEmpty { initial(compact) }, compact)
+    /** Ends the first-run flow at home. */
+    fun finishSetup(): List<Destination> = listOf(Destination.Home)
+
+    /** Drops the pages of devices that are no longer paired. [selfId]'s own history stays. */
+    fun reconcile(stack: List<Destination>, pairedIds: Set<String>, selfId: String?): List<Destination> {
+        val kept = stack.filter { d -> d.deviceId.let { it == null || it in pairedIds || it == selfId } }
+        return kept.ifEmpty { listOf(Destination.Home) }
     }
 
-    /** Converts a stack when the window changes between compact and expanded. */
-    fun adapt(stack: List<Destination>, compact: Boolean): List<Destination> {
-        return if (compact) {
-            if (stack.firstOrNull() == Destination.Home) stack else listOf(Destination.Home) + stack
-        } else {
-            val rest = stack.filter { it != Destination.Home }
-            rest.ifEmpty { listOf(Destination.ThisDevice) }
-        }
+    /**
+     * How to animate from [from] to [to]: picking a device up from home, putting it down, or a
+     * push or pop. A device's page opened at another paper (from a notification) pushes.
+     */
+    fun move(from: Destination?, to: Destination, back: Boolean): Move = when {
+        from is Destination.Setup && to is Destination.Setup -> Move.REPLACE
+        from == Destination.Home && to is Destination.Device && to.paper == Destination.OVERVIEW && !back -> Move.PICK_UP
+        from is Destination.Device && from.paper == Destination.OVERVIEW && to == Destination.Home && back -> Move.PUT_DOWN
+        back -> Move.POP
+        else -> Move.PUSH
     }
-
-    /** The place selected in the rail (Setup counts as Settings, the apps page as This device). */
-    fun selected(stack: List<Destination>): Destination? =
-        stack.lastOrNull { it.isTopLevel }?.place ?: when (stack.lastOrNull()) {
-            Destination.Setup -> Destination.Settings
-            Destination.NotificationApps -> Destination.ThisDevice
-            else -> null
-        }
 }

@@ -37,6 +37,53 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
+    <!-- Screen without debugging (dev.axihub.screen): the capture service's foreground type
+         (Android 14+), and for the device's sound: RECORD_AUDIO, under which Android files
+         capturing other apps' playback, plus the microphone service type the capture service
+         adds while sound is captured. The microphone itself is never recorded. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- Phase 3. Every permission below belongs to one switch in Settings, off until the user
+         turns it on; it is asked for at that moment, never at install. The app works without any. -->
+
+    <!-- The tablet has no phone line: texts and calls as a source simply do not start there. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
+    <!-- "Show texts on your devices": read the phone's messages (the first import, new and
+         changed ones, deletions) and send what another device asks to send. A restricted setting
+         for sideloaded apps on Android 15 and later ("Allow restricted settings"). -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Names for numbers in texts and calls. Optional: without it the other devices see numbers. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
+    <!-- "Let your devices take calls" (and the SIM list for texts): whether the phone rings or is
+         in a call; with the call log, who calls, and the history; answer and end a call; place a
+         call another device dialled. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Silence a ringing call from another device: Android lets an app mute the ring stream only
+         with Do Not Disturb access, which the user grants in Settings (optional). -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Mute a call from another device (the microphone mute). A normal permission, no prompt. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- "Let your devices browse this phone": with all files access, the whole shared storage
+         (less Android/data and Android/obb); without it, photos, videos and music through
+         MediaStore. Both are asked for when the user turns the switch on. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
     <application
         android:name=".AxiHubApp"
         android:allowBackup="false"
@@ -56,6 +103,10 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Direct Share targets (one per awake device). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- connectedDevice: no daily time limit (unlike dataSync on Android 15+) and allowed from
@@ -64,6 +115,12 @@
             android:name=".hub.HubService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- A periodic job that starts the hub again when it should run and does not. -->
+        <service
+            android:name=".hub.HubWatchdog"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Starts the hub after a reboot, and again after the app was updated. -->
         <receiver
@@ -159,6 +216,53 @@
                 <action android:name="dev.axihub.action.WORKER_WAKE" />
             </intent-filter>
         </receiver>
+
+        <!-- Screen without debugging: the consent step (invisible; it opens the system prompt). -->
+        <activity
+            android:name=".screen.ScreenConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.AxiHub.Invisible" />
+
+        <!-- The capture while another device views this screen. mediaProjection always; microphone
+             only while the device's sound is captured (startForeground passes the subset). -->
+        <service
+            android:name=".screen.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection|microphone" />
+
+        <!-- AxiHub screen control: a viewer's touches, keys and text, only while a screen session
+             the user accepted is live. Enabled by the user in Accessibility settings (a restricted
+             setting for sideloaded apps on Android 13 and later). -->
+        <service
+            android:name=".screen.ScreenInputService"
+            android:exported="true"
+            android:label="@string/screen_input_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/screen_input_service" />
+        </service>
+
+        <!-- Decline on the screen request, Stop on the "being viewed" notice. -->
+        <receiver
+            android:name=".screen.ScreenActionReceiver"
+            android:exported="false" />
+
+        <!-- Phase 3: the radio's answer for each part of a text sent for another device. -->
+        <receiver
+            android:name=".source.SmsSentReceiver"
+            android:exported="false" />
+
+        <!-- Phase 3: Reply and Mark as read on a text from the phone; Answer, Decline, Silence,
+             Mute and Hang up on its calls. -->
+        <receiver
+            android:name=".sync.PhoneActionReceiver"
+            android:exported="false" />
 
         <!-- Sharing an exported log file; received images put on the clipboard -->
         <provider

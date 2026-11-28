@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ground">#121B1B</color>
+    <color name="ground">#111112</color>
 
     <style name="Theme.AxiHub" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>

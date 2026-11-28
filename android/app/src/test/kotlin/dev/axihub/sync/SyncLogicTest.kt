@@ -240,7 +240,7 @@ class SyncLogicTest {
 
     private fun transfer(id: String, state: TransferState, startedAt: Long = 0) = Transfer(
         id, TestData.PC, TransferDirection.OUTGOING, listOf(TransferItem("report.pdf", 100uL, "application/pdf")),
-        100uL, 0uL, state, null, emptyList(), startedAt.toULong(),
+        100uL, 0uL, state, null, emptyList(), startedAt.toULong(), dev.axihub.core.TransferOrigin.SEND,
     )
 
     private fun utcTime(y: Int, m: Int, d: Int, h: Int): Long =

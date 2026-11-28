@@ -24,6 +24,8 @@ import dev.axihub.core.DeviceType
 import dev.axihub.core.HubConfig
 import dev.axihub.core.LogLevel
 import dev.axihub.core.coreVersion
+import dev.axihub.source.SourceAccess
+import dev.axihub.source.StartFlags
 import dev.axihub.sync.AxiHubSync
 import dev.axihub.ui.MainActivity
 import dev.axihub.worker.WorkerClient
@@ -63,6 +65,20 @@ class HubService : Service() {
     private var battery: BatteryWatcher? = null
     private var nsd: NsdBridge? = null
     private var heartbeat: Heartbeat? = null
+    @Volatile private var flags: StartFlags? = null
+
+    private fun onOff(b: Boolean) = if (b) "on" else "off"
+
+    /**
+     * The model other devices show ("OnePlus Ace 3"): the marketing name when the drawing table
+     * knows this build model, else maker and model as Android reports them.
+     */
+    private fun deviceModel(): String {
+        val known = dev.axihub.ui.device.Models.select(deviceType(this), dev.axihub.core.Platform.ANDROID, null, Build.MODEL, null)
+        if (!known.generic) return known.name
+        val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
+        return if (Build.MODEL.startsWith(maker, ignoreCase = true)) Build.MODEL else "$maker ${Build.MODEL}"
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -97,6 +113,10 @@ class HubService : Service() {
                 runCatching {
                     app.loadNativeLibrary()
                     val dataDir = File(filesDir, "axihub").apply { mkdirs() }
+                    // Phase 3: what this device offers as a source follows the user's switches and
+                    // the permissions they granted; it shows everything as a sink.
+                    flags = StartFlags.of(SourceAccess.read(this@HubService), app.prefs)
+                    val f = flags!!
                     val config = HubConfig(
                         dataDir = dataDir.absolutePath,
                         deviceType = deviceType(this@HubService),
@@ -109,8 +129,14 @@ class HubService : Service() {
                         notificationSource = true,
                         // Received files go through the MediaStore writer below; this is only the built-in writer's folder.
                         defaultReceiveDir = File(dataDir, "received").absolutePath,
+                        smsSource = f.smsSource,
+                        callsSource = f.callsSource,
+                        mediaSource = f.mediaSource,
+                        screenSource = f.screenSource,
+                        screenSink = f.screenSink,
+                        model = deviceModel(),
                     )
-                    controller.log("starting ${coreVersion()}")
+                    controller.log("starting ${coreVersion()}; texts ${onOff(f.smsSource)}, calls ${onOff(f.callsSource)}, media ${onOff(f.mediaSource)}, screen ${onOff(f.screenSource)}")
                     // No transfer survives a restart: partial files left by the last run can never resume.
                     app.transferIo.discardStale()
                     // The history is encrypted with a key derived from the secret the Keystore store protects.
@@ -127,6 +153,8 @@ class HubService : Service() {
                 val gateway = AxiHubGateway(h, AxiHubSync(h, app.transferIo))
                 controller.attach(gateway)
                 app.sync.attach(gateway)
+                app.phone.attach(gateway)
+                flags?.let { app.sources.start(gateway, it) }
                 startPlatformBridges(gateway)
                 observeForNotification()
             }.onFailure { e ->
@@ -228,6 +256,8 @@ class HubService : Service() {
         controller.log("hub service stopping")
         app.worker?.stop()
         app.worker = null
+        app.sources.stop()
+        app.phone.detach()
         app.sync.detach()
         heartbeat?.stop()
         controller.onDiscoveryRestart = null

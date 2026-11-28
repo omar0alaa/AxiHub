@@ -35,8 +35,8 @@ android {
         // HarmonyOS 4.3 on the MatePad reports Android 12 (API 31); 29 leaves margin.
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 7
+        versionName = "0.6.0"
         // The core is built for arm64 only: both devices are arm64.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -86,6 +86,9 @@ android {
             // gradlew testDebugUnitTest -Paxihub.renders=<folder> renders the screens to PNG files.
             project.findProperty("axihub.renders")?.let {
                 test.systemProperty("axihub.renders", it.toString())
+                // Optional: only some screens (name prefixes, comma-separated), and 2x files.
+                project.findProperty("axihub.renders.only")?.let { o -> test.systemProperty("axihub.renders.only", o.toString()) }
+                project.findProperty("axihub.renders.scale")?.let { o -> test.systemProperty("axihub.renders.scale", o.toString()) }
                 // Robolectric keeps some process-wide state between tests; each render test gets its own JVM.
                 test.forkEvery = 1
             }

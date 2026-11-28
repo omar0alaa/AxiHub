@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: the screen engine's loopback lab. Not linked from the normal interface;
+     Settings > Developer > "Screen engine lab", or
+     adb shell am start -n dev.axihub/dev.axihub.screen.lab.ScreenLabActivity
+     (exported for that adb line; it can do nothing without the system's capture prompt). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="dev.axihub.screen.lab.ScreenLabActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="true"
+            android:label="Screen engine lab" />
+    </application>
+</manifest>

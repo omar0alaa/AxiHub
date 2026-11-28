@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed-icon layer: the mark in one colour. -->
+<!-- Themed-icon layer: the mark in one colour. The Tabletop mark: four nodes on a rhombus (design/tabletop, app.js IP.hub). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="1.75"
-        android:scaleY="1.75"
-        android:translateX="26"
-        android:translateY="26">
+        android:scaleX="1.85"
+        android:scaleY="1.85"
+        android:translateX="31.8"
+        android:translateY="31.8">
         <path
-            android:pathData="M16,5 L27,16 L16,27 L5,16 Z M16,5 L16,27 M5,16 L27,16"
-            android:strokeWidth="1.8"
+            android:pathData="M12,4.6 L19.4,12 L12,19.4 L4.6,12 Z"
+            android:strokeWidth="1.6"
             android:strokeColor="#FFFFFFFF"
             android:strokeLineCap="round"
             android:strokeLineJoin="round" />
         <path
             android:fillColor="#FFFFFFFF"
-            android:pathData="M12.8,5 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0 Z M1.8,16 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0 Z M12.8,27 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0 Z M23.6,16 a3.4,3.4 0 1,0 6.8,0 a3.4,3.4 0 1,0 -6.8,0 Z" />
+            android:pathData="M9.7,4.6 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0 Z M17.1,12 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0 Z M9.7,19.4 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0 Z M2.3,12 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0 Z" />
     </group>
 </vector>

@@ -1,4 +1,4 @@
-﻿package dev.axihub.ui
+package dev.axihub.ui
 
 import androidx.compose.ui.graphics.Color
 import dev.axihub.core.NetworkKind
@@ -6,7 +6,7 @@ import dev.axihub.hub.AndroidStatusProvider
 import dev.axihub.hub.NsdBridge
 import dev.axihub.ui.theme.DarkColors
 import dev.axihub.ui.theme.LightColors
-import dev.axihub.ui.theme.oklch
+import dev.axihub.ui.theme.Springs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -18,15 +18,34 @@ class ThemeTest {
     private fun hex(c: Color) = "#%02X%02X%02X".format((c.red * 255).roundToInt(), (c.green * 255).roundToInt(), (c.blue * 255).roundToInt())
 
     @Test
-    fun `oklch tokens convert to the same sRGB as the desktop app`() {
-        // Reference values computed independently from the CSS oklch() definitions.
-        assertEquals("#F3F8F7", hex(LightColors.ground))
-        assertEquals("#0B3733", hex(LightColors.rail))
-        assertEquals("#01514A", hex(LightColors.accent))
-        assertEquals("#121B1B", hex(DarkColors.ground))
-        assertEquals("#5CDD6D", hex(LightColors.liveOnRail))
-        assertEquals("#FFFFFF", hex(oklch(100.0, 0.0, 0.0)))
-        assertEquals("#000000", hex(oklch(0.0, 0.0, 0.0)))
+    fun `the colour tokens are the design's, in both themes`() {
+        // design/tabletop/css/tokens.css
+        assertEquals("#EDECE8", hex(LightColors.wall))
+        assertEquals("#E0DED8", hex(LightColors.desk))
+        assertEquals("#2F5BFF", hex(LightColors.accent))
+        assertEquals("#161615", hex(LightColors.ink))
+        assertEquals("#111112", hex(DarkColors.wall))
+        assertEquals("#7D97FF", hex(DarkColors.accent))
+        assertEquals("#18915A", hex(LightColors.live))
+        assertEquals("#0C0D0F", hex(LightColors.glass))
+        assertEquals("#050506", hex(DarkColors.glass))
+        // Paper lying on the desk takes one more step of lightness, in dark only.
+        assertEquals(LightColors, LightColors.onDesk())
+        assertEquals("#29292C", hex(DarkColors.onDesk().paper))
+        // The rim light around objects exists only in dark.
+        assertEquals(0f, LightColors.rim.alpha)
+        assertTrue(DarkColors.rim.alpha > 0f)
+    }
+
+    @Test
+    fun `the springs are the design's presets`() {
+        // dampingRatio = damping / (2 sqrt(stiffness * mass)), spec/android.md section 6.
+        assertEquals(40.0 / (2 * Math.sqrt(520.0)), Springs.SNAPPY_RATIO.toDouble(), 0.01)
+        assertEquals(30.0 / (2 * Math.sqrt(260.0)), Springs.SMOOTH_RATIO.toDouble(), 0.01)
+        assertEquals(22.0 / (2 * Math.sqrt(380.0)), Springs.BOUNCY_RATIO.toDouble(), 0.01)
+        assertEquals(22.0 / (2 * Math.sqrt(140.0)), Springs.GENTLE_RATIO.toDouble(), 0.01)
+        assertEquals(520f, Springs.SNAPPY_STIFFNESS)
+        assertEquals(140f, Springs.GENTLE_STIFFNESS)
     }
 
     @Test

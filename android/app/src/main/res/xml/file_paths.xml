@@ -2,6 +2,8 @@
 <paths>
     <!-- The core writes exported logs to <data dir>/logs/, with the data dir under filesDir. -->
     <files-path name="logs" path="axihub/logs/" />
+    <!-- A file of another device fetched for a quick look (storage_open: <data dir>/open/) -->
+    <files-path name="open" path="axihub/open/" />
     <!-- An image received from another device, put on the clipboard -->
     <cache-path name="clip" path="clip/" />
 </paths>

@@ -102,7 +102,7 @@ try {
 }
 
 Step ("5/5 " + $(if ($Release) { "Release" } else { "Debug" }) + " APK (Gradle wrapper)")
-"sdk.dir=" + ($sdk -replace '\\', '\\') | Out-File -Encoding ascii (Join-Path $android "local.properties")
+"sdk.dir=" + ($sdk -replace '\\', '\\' -replace ':', '\:') | Out-File -Encoding ascii (Join-Path $android "local.properties")
 Push-Location $android
 try {
     $tasks = @($(if ($Release) { "assembleRelease" } else { "assembleDebug" }))

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The window behind Compose, also what the system splash shows. Compose draws everything
-         else from ui/theme (the same tokens as the desktop app's tokens.css). -->
-    <color name="ground">#F3F8F7</color>
-    <color name="launcher_background">#0B3733</color>
+    <!-- The window behind Compose (the wall), also what the system splash shows. Compose draws
+         everything else from ui/theme (design/tabletop/css/tokens.css). -->
+    <color name="ground">#EDECE8</color>
+    <color name="launcher_background">#EDECE8</color>
 
     <style name="Theme.AxiHub" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/ground</item>

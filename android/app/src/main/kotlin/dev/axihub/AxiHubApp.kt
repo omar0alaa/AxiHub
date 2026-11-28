@@ -67,6 +67,31 @@ class AxiHubApp : Application() {
         }
     }
 
+    /** Phase 3 on this device as a sink: other devices' texts, calls, media, folders and screen. */
+    val phonePlatform: dev.axihub.sync.AndroidPhonePlatform by lazy { dev.axihub.sync.AndroidPhonePlatform(this) }
+
+    val phone: dev.axihub.sync.PhoneController by lazy {
+        dev.axihub.sync.PhoneController(
+            scope = appScope,
+            io = Dispatchers.IO,
+            platform = phonePlatform,
+            notice = { text, isError -> controller.notice(text, isError) },
+            log = { controller.log(it) },
+            devices = { controller.state.value.paired },
+            loadSeen = { prefs.callsSeenAt },
+            saveSeen = { prefs.callsSeenAt = it },
+            uploads = uploads,
+        )
+    }
+
+    /** Copies of files picked for an upload to another device's folder (deleted when it ends). */
+    private val uploads: dev.axihub.sync.UploadCache by lazy { dev.axihub.sync.UploadCache(java.io.File(cacheDir, "upload")) }
+
+    /** Phase 3 on this device as a source: its texts, calls, media, folders and screen (the hub service starts it). */
+    val sources: dev.axihub.source.Sources by lazy {
+        dev.axihub.source.Sources(this, prefs, appScope, log = { controller.log(it) }, devices = { controller.state.value.paired })
+    }
+
     /** The clipboard worker's client while the hub service runs. */
     @Volatile var worker: WorkerClient? = null
 
@@ -77,6 +102,7 @@ class AxiHubApp : Application() {
         HubService.createChannel(this)
         PairingNotifier.createChannel(this)
         AndroidSyncPlatform.createChannels(this)
+        dev.axihub.sync.AndroidPhonePlatform.createChannels(this)
         // "On screen" for the pairing notification means any activity of this app is started.
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
@@ -94,13 +120,35 @@ class AxiHubApp : Application() {
                 }
             },
         )
-        // The core's events (phase 1 and 2) arrive at the hub controller; phase 2's go on to the sync controller.
-        controller.syncEvents = { events -> sync.onCoreEvents(events) }
+        // The core's events arrive at the hub controller; phase 2's go on to the sync controller,
+        // phase 3's to the phone controller (this device as a sink) and to the sources (as a source).
+        controller.syncEvents = { events ->
+            sync.onCoreEvents(events)
+            phone.onCoreEvents(events)
+            sources.onCoreEvents(events.filter { dev.axihub.source.Sources.isSourceEvent(it) })
+        }
         refreshListenerStatus()
         keepDeviceFilesCurrent()
+        // No upload outlives the process that started it: what an earlier one left is removed.
+        appScope.launch(Dispatchers.IO) {
+            val n = uploads.sweep()
+            if (n > 0) controller.log("removed $n leftover upload copies")
+        }
+        // A second way back for the hub when the system stopped it or held back a broadcast.
+        dev.axihub.hub.HubWatchdog.ensureScheduled(this)
+        // A Direct Share shortcut per awake device, kept current.
+        appScope.launch {
+            controller.state.map { s -> s.paired.map { Triple(it.id, it.name, it.state) } }.distinctUntilChanged().collect {
+                dev.axihub.ui.ShareTargets.publish(this@AxiHubApp, controller.state.value.paired, prefs.drawings)
+            }
+        }
         // Unpaired devices lose their presentations and their place in the sync state.
         appScope.launch {
             controller.state.map { s -> s.paired.map { it.id }.toSet() }.distinctUntilChanged().collect { sync.pairedChanged(it) }
+        }
+        // Phase 3 reads what a device holds once it is paired and has said what it offers.
+        appScope.launch {
+            controller.state.map { s -> s.paired.map { it.id to it.capabilities } }.distinctUntilChanged().collect { phone.pairedChanged(controller.state.value.paired) }
         }
     }
 

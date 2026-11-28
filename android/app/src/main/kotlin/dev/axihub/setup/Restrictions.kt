@@ -125,8 +125,18 @@ object Restrictions {
      * What looks wrong right now, most serious first. [stepsDone] are brand steps the user
      * marked as done; brand steps not done count as warnings because they cannot be checked.
      */
-    fun assess(checks: SystemChecks, stepsDone: Set<String>, lastFreeze: FreezeReport?, now: Long): List<Issue> {
+    fun assess(checks: SystemChecks, stepsDone: Set<String>, lastFreeze: FreezeReport?, now: Long, autoStart: AutoStartCheck? = null): List<Issue> {
         val issues = mutableListOf<Issue>()
+        val launchStep = autoLaunchStep(checks.brand)
+        if (autoStart?.state == AutoStartState.BLOCKED) {
+            // Seen, not guessed: a restart or an update that the app was not allowed to follow.
+            issues += Issue(
+                "auto_start_blocked",
+                "AxiHub could not start by itself",
+                autoStart.reason.orEmpty() + if (launchStep != null && launchStep.id in stepsDone) " You marked ${launchStep.title.lowercase()} as done; this clears after the next restart that AxiHub follows." else "",
+                if (launchStep != null && launchStep.id in stepsDone) Severity.WARNING else Severity.BLOCKING,
+            )
+        }
         if (lastFreeze != null && now - lastFreeze.at < FREEZE_REPORT_WINDOW_MS) {
             issues += Issue(
                 "frozen",
@@ -166,7 +176,9 @@ object Restrictions {
                 Severity.WARNING,
             )
         }
-        val pending = brandSteps(checks.brand).filter { it.id !in stepsDone }
+        // A start the app was seen to make by itself proves the auto-launch step.
+        val proven = if (autoStart?.state == AutoStartState.CONFIRMED) setOfNotNull(launchStep?.id) else emptySet()
+        val pending = brandSteps(checks.brand).filter { it.id !in stepsDone && it.id !in proven }
         if (pending.isNotEmpty()) {
             issues += Issue(
                 "brand_steps",
@@ -177,6 +189,9 @@ object Restrictions {
         }
         return issues.sortedBy { it.severity.ordinal }
     }
+
+    /** The step that lets the app start by itself on this brand, if it has one. */
+    fun autoLaunchStep(brand: Brand): SetupStep? = brandSteps(brand).firstOrNull { it.id == "coloros_auto_launch" || it.id == "huawei_app_launch" }
 
     /** True when something detected will stop the hub in the background. */
     fun looksRestricted(issues: List<Issue>) = issues.any { it.severity == Severity.BLOCKING }

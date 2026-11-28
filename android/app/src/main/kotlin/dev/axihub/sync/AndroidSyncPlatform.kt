@@ -84,7 +84,7 @@ class AndroidSyncPlatform(
         } else {
             b.setContentIntent(SyncIntents.openDevice(app, from, "files"))
         }
-        runCatching { manager.notify(tag, ID_LINK, b.build()) }
+        post(tag, ID_LINK, b.build())
     }
 
     // ---- Transfers ----
@@ -104,7 +104,7 @@ class AndroidSyncPlatform(
                     .setContentIntent(SyncIntents.openDevice(app, t.peer, "files"))
                     .addAction(NotificationCompat.Action.Builder(0, "Decline", SyncActionReceiver.transferIntent(app, SyncActionReceiver.ACTION_DECLINE, t.id)).build())
                     .addAction(NotificationCompat.Action.Builder(0, "Accept", SyncActionReceiver.transferIntent(app, SyncActionReceiver.ACTION_ACCEPT, t.id)).build())
-                runCatching { manager.notify(tag, ID_TRANSFER, b.build()) }
+                post(tag, ID_TRANSFER, b.build())
             }
             TransferState.TRANSFERRING -> {
                 val total = t.bytesTotal.toLong().coerceAtLeast(1)
@@ -119,7 +119,7 @@ class AndroidSyncPlatform(
                     .setOnlyAlertOnce(true)
                     .setContentIntent(SyncIntents.openDevice(app, t.peer, "files"))
                     .addAction(NotificationCompat.Action.Builder(0, "Cancel", SyncActionReceiver.transferIntent(app, SyncActionReceiver.ACTION_CANCEL, t.id)).build())
-                runCatching { manager.notify(tag, ID_TRANSFER, b.build()) }
+                post(tag, ID_TRANSFER, b.build())
             }
             TransferState.DONE -> {
                 manager.cancel(tag, ID_TRANSFER)
@@ -142,7 +142,7 @@ class AndroidSyncPlatform(
                     .setContentText("Saved in Downloads/AxiHub · ${Transfers.size(t.bytesTotal.toLong())}")
                     .setContentIntent(open)
                     .setAutoCancel(true)
-                runCatching { manager.notify("$tag|done", ID_TRANSFER, b.build()) }
+                post("$tag|done", ID_TRANSFER, b.build())
             }
             TransferState.FAILED -> {
                 manager.cancel(tag, ID_TRANSFER)
@@ -152,9 +152,17 @@ class AndroidSyncPlatform(
                     .setContentText(t.error ?: "The transfer stopped.")
                     .setContentIntent(SyncIntents.openDevice(app, t.peer, "files"))
                     .setAutoCancel(true)
-                runCatching { manager.notify("$tag|done", ID_TRANSFER, b.build()) }
+                post("$tag|done", ID_TRANSFER, b.build())
             }
             TransferState.CANCELLED, TransferState.DECLINED -> manager.cancel(tag, ID_TRANSFER)
+        }
+    }
+
+    private fun post(tag: String, id: Int, n: android.app.Notification) {
+        try {
+            manager.notify(tag, id, n)
+        } catch (_: SecurityException) {
+            // Notification permission withdrawn between the check and the call.
         }
     }
 

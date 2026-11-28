@@ -10,6 +10,8 @@ import dev.axihub.core.PingResult
 import dev.axihub.core.SelfInfo
 import dev.axihub.core.Settings
 import dev.axihub.core.SettingsPatch
+import dev.axihub.sync.AxiHubPhone
+import dev.axihub.sync.PhoneGateway
 import dev.axihub.sync.SyncGateway
 
 /**
@@ -17,9 +19,10 @@ import dev.axihub.sync.SyncGateway
  * so [HubController] can be tested without the native library. Every method blocks: call it
  * from a background dispatcher. Failures are `CoreException`s.
  *
- * Phase 2 (docs/09-phase2-contract.md) adds its commands through [SyncGateway].
+ * Phase 2 (docs/09-phase2-contract.md) adds its commands through [SyncGateway], phase 3
+ * (docs/10-phase3-contract.md) through [PhoneGateway].
  */
-interface CoreGateway : SyncGateway {
+interface CoreGateway : SyncGateway, PhoneGateway {
     fun getSelf(): SelfInfo
     fun listPaired(): List<PairedDevice>
     fun listNearby(): List<NearbyDevice>
@@ -48,9 +51,10 @@ interface CoreGateway : SyncGateway {
 
 /**
  * The real core. Its phase 2 half is [sync] ([dev.axihub.sync.AxiHubSync] in the app: calls to
- * `hub`); tests pass a fake.
+ * `hub`), its phase 3 half [phone] ([dev.axihub.sync.AxiHubPhone]); tests pass fakes.
  */
-class AxiHubGateway(private val hub: AxiHub, sync: SyncGateway) : CoreGateway, SyncGateway by sync {
+class AxiHubGateway(private val hub: AxiHub, sync: SyncGateway, phone: PhoneGateway = AxiHubPhone(hub)) :
+    CoreGateway, SyncGateway by sync, PhoneGateway by phone {
     override fun getSelf() = hub.getSelf()
     override fun listPaired() = hub.listPaired()
     override fun listNearby() = hub.listNearby()

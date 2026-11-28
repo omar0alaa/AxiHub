@@ -36,6 +36,21 @@ object SystemAccess {
         )
     }
 
+    /** Whether the system has been letting AxiHub start by itself (see [AutoStart]). */
+    fun autoStart(context: Context, evidence: dev.axihub.hub.StartEvidence, now: Long = System.currentTimeMillis()): AutoStartCheck {
+        val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+            ?: return AutoStartCheck(AutoStartState.UNKNOWN)
+        val bootTime = now - android.os.SystemClock.elapsedRealtime()
+        return AutoStart.assess(evidence, info.firstInstallTime, info.lastUpdateTime, bootTime, now)
+    }
+
+    /** Whether this device is on Wi-Fi or Ethernet, where AxiHub finds devices nearby. */
+    fun onLocalNetwork(context: Context): Boolean {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
     /** Tries each target in order; returns a description of what opened, or null. */
     fun open(context: Context, targets: List<SettingsTarget>): String? {
         for (t in targets) {

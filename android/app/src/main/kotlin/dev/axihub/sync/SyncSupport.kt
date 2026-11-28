@@ -21,6 +21,14 @@ object Caps {
     const val LINK = "link"
     const val RING = "ring"
     val PHASE2 = listOf(CLIPBOARD, NOTIFICATIONS, FILES, LINK, RING)
+
+    // Phase 3 (docs/10-phase3-contract.md): this device shows them (sink); the other device is the source.
+    const val SMS = "sms"
+    const val CALLS = "calls"
+    const val MEDIA = "media"
+    const val STORAGE = "storage"
+    const val SCREEN = "screen"
+    val PHASE3 = listOf(SMS, CALLS, MEDIA, STORAGE, SCREEN)
 }
 
 // ---- Transfers ----

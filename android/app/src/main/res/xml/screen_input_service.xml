@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AxiHub screen control (dev.axihub.screen.ScreenInputService). The narrowest set that works:
+     gestures (taps, drags, scrolls) and window content (only to find the focused text field to
+     type into). No accessibility event types: it reacts to nothing on its own, and acts only on
+     input for a screen session the user accepted. Not an accessibility tool, and says so. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/screen_input_description"
+    android:isAccessibilityTool="false"
+    android:notificationTimeout="100" />

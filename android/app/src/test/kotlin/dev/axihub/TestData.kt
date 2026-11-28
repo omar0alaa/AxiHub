@@ -22,6 +22,7 @@ import dev.axihub.core.SelfInfo
 import dev.axihub.core.Settings
 import dev.axihub.core.SettingsPatch
 import dev.axihub.hub.CoreGateway
+import dev.axihub.sync.FakePhoneGateway
 import dev.axihub.sync.FakeSyncGateway
 import dev.axihub.sync.SyncGateway
 
@@ -62,8 +63,9 @@ object TestData {
     fun self() = SelfInfo("c".repeat(64), "Pixel phone", DeviceType.PHONE, Platform.ANDROID, "0.2.0", null, listOf(status))
 }
 
-/** A core that records what the controller asked of it; phase 2 is a [FakeSyncGateway]. */
-class FakeGateway(val sync: FakeSyncGateway = FakeSyncGateway()) : CoreGateway, SyncGateway by sync {
+/** A core that records what the controller asked of it; phase 2 is a [FakeSyncGateway], phase 3 a [FakePhoneGateway]. */
+class FakeGateway(val sync: FakeSyncGateway = FakeSyncGateway(), val phone: FakePhoneGateway = FakePhoneGateway()) :
+    CoreGateway, SyncGateway by sync, dev.axihub.sync.PhoneGateway by phone {
     val calls = mutableListOf<String>()
     var openFlag = false
     var stored = Settings("Pixel phone", startAtLogin = false, localNetworkOnly = false)

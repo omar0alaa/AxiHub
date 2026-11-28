@@ -93,6 +93,12 @@ class SyncController(
     @Volatile private var core: SyncGateway? = null
     @Volatile private var fake: FakeSyncGateway? = null
 
+    /** The demo's synthetic devices while it runs (debug builds), else null. */
+    @Volatile private var demoDevices: List<PairedDevice>? = null
+
+    /** The devices phase 2 talks about: the demo's while it runs, else the paired ones. */
+    private fun known(): List<PairedDevice> = demoDevices ?: devices()
+
     /** The gateway phase 2 talks to: the demo's fake while it runs, else the core's. */
     private val gateway: SyncGateway? get() = fake ?: core
 
@@ -124,12 +130,14 @@ class SyncController(
      * Debug builds: runs phase 2 against [FakeSyncGateway] filled with demo data for the paired
      * devices, or goes back to the core. Nothing is presented, rung or written while it runs.
      */
-    fun setDemo(on: Boolean, selfId: String = "self") {
+    fun setDemo(on: Boolean, selfId: String = "self", synthetic: List<PairedDevice>? = null, selfAndroid: Boolean = true) {
         if (on == (fake != null)) return
         if (on) {
+            demoDevices = synthetic
             val f = FakeSyncGateway(clock, scope = CoroutineScope(scope.coroutineContext + io), selfId = selfId)
-            f.seed(devices().map { FakeSyncGateway.DemoDevice(it.id, it.name, Features.isAndroid(it)) })
-            f.unreachable = { id -> devices().firstOrNull { it.id == id }?.state != dev.axihub.core.ConnectionState.ONLINE }
+            // This device's own history is readable too (list_notifications with source = self).
+            f.seed(known().map { FakeSyncGateway.DemoDevice(it.id, it.name, Features.isAndroid(it)) } + listOfNotNull(FakeSyncGateway.DemoDevice(selfId, "This device", true).takeIf { selfAndroid && synthetic != null }))
+            f.unreachable = { id -> id != selfId && known().firstOrNull { it.id == id }?.state != dev.axihub.core.ConnectionState.ONLINE }
             core?.setSyncListener(null)
             fake = f
             _state.update { SyncState(demo = true, worker = it.worker, listener = it.listener) }
@@ -138,6 +146,7 @@ class SyncController(
         } else {
             fake?.setSyncListener(null)
             fake = null
+            demoDevices = null
             _state.update { SyncState(worker = it.worker, listener = it.listener) }
             log("demo data off")
             core?.let { connect(it) }
@@ -166,7 +175,7 @@ class SyncController(
                 }
                 log("everyday sync is ready: settings, ${transfers.size} transfers and the last clipboard read from the hub")
             }.onFailure { log("could not load the sync settings: ${it.message}") }
-            for (d in devices()) reloadActive(g, d.id)
+            for (d in known()) reloadActive(g, d.id)
             refreshAppsNow(g)
             flushPending(g)
         }
@@ -174,6 +183,8 @@ class SyncController(
 
     /** The paired list changed: forget and withdraw what belonged to devices no longer paired. */
     fun pairedChanged(ids: Set<String>) {
+        // The demo follows its own synthetic devices, not the paired list.
+        if (fake != null) return
         val gone = _state.value.active.keys - ids
         for (source in gone) platform.withdrawAll(source)
         presented.removeIf { p -> p.substringBefore('|') !in ids }
@@ -287,7 +298,7 @@ class SyncController(
             .onFailure { log("could not load the notifications of ${name(source)}: ${it.message}") }
     }
 
-    private fun name(id: String): String = devices().firstOrNull { it.id == id }?.name ?: "Another device"
+    private fun name(id: String): String = known().firstOrNull { it.id == id }?.name ?: "Another device"
 
     // ---- Clipboard ----
 

@@ -103,7 +103,13 @@ class PairingNotifier(context: Context) : PairingAlerts {
             .setSilent(true)
             .setTimeoutAfter(90_000)
             .setContentIntent(openIntent())
-        if (allowed()) manager.notify(TAG, notificationId(sessionId), builder.build())
+        if (allowed()) {
+            try {
+                manager.notify(TAG, notificationId(sessionId), builder.build())
+            } catch (_: SecurityException) {
+                // Notification permission withdrawn between the check and the call.
+            }
+        }
         shown[sessionId] = PairingStage.WAITING_FOR_PEER
     }
 

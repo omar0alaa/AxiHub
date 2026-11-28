@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Direct Share: a sharing shortcut per awake device goes straight to ShareActivity. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="dev.axihub.ui.ShareActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="dev.axihub.category.SEND_TO_DEVICE" />
+    </share-target>
+</shortcuts>

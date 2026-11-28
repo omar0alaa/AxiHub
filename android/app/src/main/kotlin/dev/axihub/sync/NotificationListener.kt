@@ -61,7 +61,8 @@ class AxiNotificationListener : NotificationListenerService() {
 
     private fun posted(sbn: StatusBarNotification) {
         val facts = NotificationReader.facts(sbn)
-        if (!NotificationRules.shouldForward(facts, packageName)) {
+        // Settings > Notifications > "Send this phone's notifications" off: nothing leaves.
+        if (!NotificationRules.shouldForward(facts, packageName) || !app.prefs.forwardNotifications) {
             // Forwarded before and now filtered (it became ongoing, for example): it is gone for the others.
             if (tracker.removed(sbn.key)) app.sync.notificationRemoved(sbn.key)
             return
