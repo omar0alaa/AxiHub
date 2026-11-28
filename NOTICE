@@ -16,10 +16,11 @@ own licence:
   License 2.0 (vendor/swarm-discovery/LICENSE.Apache_2.0). The changes are
   marked "AxiHub patch" and described in its PATCH.md.
 
-* android/app/src/main/res/font: Hanken Grotesk, Copyright 2021 The Hanken
-  Grotesk Project Authors, and JetBrains Mono, Copyright 2020 The JetBrains
-  Mono Project Authors, both under the SIL Open Font License 1.1. The licence
-  texts are in android/app/src/main/assets/licenses.
+* android/app/src/main/res/font, desktop/src/assets/fonts and
+  website/public/fonts: Bricolage Grotesque, Copyright 2022 The Bricolage
+  Grotesque Project Authors, under the SIL Open Font License 1.1. The licence
+  text is in android/app/src/main/assets/licenses and
+  desktop/src/assets/fonts/OFL.txt.
 
 * Icon outlines in the Android app (android/app/src/main/kotlin/dev/axihub/ui/
   theme/Icons.kt and android/app/src/main/res/drawable/ic_tile_clipboard.xml)

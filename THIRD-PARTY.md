@@ -10,7 +10,7 @@ Each licence below was read from the package's own metadata or licence file (Car
 |---|---|---|
 | `vendor/iroh-mdns-address-lookup/` | Modified copy of [iroh-mdns-address-lookup](https://github.com/n0-computer/iroh-address-lookups) 0.6.1, by the n0 team. Changes are marked `AxiHub patch` and described in `PATCH.md` | MIT OR Apache-2.0 (declared in its `Cargo.toml`; the published crate ships no licence file, so `LICENSE-MIT` and `LICENSE-APACHE` from the upstream repository are included in the folder) |
 | `vendor/swarm-discovery/` | Modified copy of [swarm-discovery](https://github.com/rkuhn/swarm-discovery) 0.6.6, by Roland Kuhn. Changes are marked `AxiHub patch` and described in `PATCH.md` | Apache-2.0 (`LICENSE.Apache_2.0` in the folder) |
-| `android/app/src/main/res/font/` | [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), Copyright 2021 The Hanken Grotesk Project Authors; [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), Copyright 2020 The JetBrains Mono Project Authors. Variable fonts | SIL Open Font License 1.1 (texts in `android/app/src/main/assets/licenses/`) |
+| `android/app/src/main/res/font/`, `desktop/src/assets/fonts/`, `website/public/fonts/` | [Bricolage Grotesque](https://github.com/ateliertriay/bricolage), Copyright 2022 The Bricolage Grotesque Project Authors. Variable font (the desktop and website copies are Latin subsets) | SIL Open Font License 1.1 (texts in `android/app/src/main/assets/licenses/`, `desktop/src/assets/fonts/OFL.txt` and the website's `public/fonts/`) |
 | `android/app/src/main/kotlin/dev/axihub/ui/theme/Icons.kt`, `android/app/src/main/res/drawable/ic_tile_clipboard.xml` | Icon outlines drawn from [Lucide](https://lucide.dev); some Lucide icons derive from Feather | ISC (Lucide) and MIT (Feather); texts [below](#lucide-and-feather) |
 | `android/app/src/main/aidl/android/content/IOnPrimaryClipChangedListener.aidl` | A two-line interface from the Android Open Source Project, copied so the clipboard helper compiles | Apache-2.0 |
 | `android/gradlew`, `android/gradlew.bat`, `android/gradle/wrapper/` | The Gradle wrapper, Copyright 2015 the original authors | Apache-2.0 |
@@ -70,8 +70,6 @@ The MPL-2.0 crates, used unmodified: `uniffi` and its sub-crates (the runtime pa
 | `@tauri-apps/api` | Apache-2.0 OR MIT |
 | `qrcode`, and through it `dijkstrajs`, `pngjs`, `yargs` and their dependencies | MIT, some ISC |
 | `lucide-react` (icons) | ISC; icons derived from Feather are MIT ([texts below](#lucide-and-feather)) |
-| `@fontsource-variable/hanken-grotesk` (Hanken Grotesk, Copyright 2021 The Hanken Grotesk Project Authors) | SIL Open Font License 1.1 |
-| `@fontsource-variable/jetbrains-mono` (JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors) | SIL Open Font License 1.1 |
 
 `pnpm licenses list --prod` in `desktop/` gives the complete list (OFL-1.1, Apache-2.0 OR MIT, MIT and ISC only).
 
@@ -108,7 +106,7 @@ Release builds should also ship the full licence texts of what they compile in, 
 
 ## Licence texts
 
-The Apache License 2.0 is in [LICENSE](LICENSE). The SIL Open Font License 1.1, with each font's copyright line, is in [`android/app/src/main/assets/licenses/`](android/app/src/main/assets/licenses/).
+The Apache License 2.0 is in [LICENSE](LICENSE). The SIL Open Font License 1.1, with the font's copyright line, is in [`android/app/src/main/assets/licenses/`](android/app/src/main/assets/licenses/) and [`desktop/src/assets/fonts/OFL.txt`](desktop/src/assets/fonts/OFL.txt). The website's own dependencies and assets are listed in [`website/THIRD-PARTY.md`](website/THIRD-PARTY.md).
 
 ### Lucide and Feather
 

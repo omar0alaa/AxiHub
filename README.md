@@ -2,18 +2,23 @@
 
 AxiHub makes your devices work as one system, whichever company made them.
 
-Copy text on your computer and paste it on your phone. See your phone's notifications on your computer or tablet, reply to them there, and look back through them later. Send a file or a link to another device in one step, make a lost phone ring, and open an Android phone's screen on your computer.
+Copy text on your computer and paste it on your phone. See your phone's notifications and text messages on your computer or tablet, reply to them there, and look back through them later. Answer the phone's calls from the computer, control what is playing on any device, browse the phone's photos and files, send a file or a link in one step, make a lost phone ring, and use an Android phone's screen inside the AxiHub window.
 
 Apple, Samsung and Huawei each offer something like this, but each version stops at the edge of that company's own products. If your computer runs Windows or Linux and your phone and tablet come from different brands, you get none of it, or a partial version tied to one brand. AxiHub does the same job for devices from any ecosystem. Every device is an equal member, there is no account and no server, and your devices connect to each other directly over encrypted connections.
 
-It runs on Windows and Android today. Linux is next, and macOS and iOS may follow.
+It runs on Windows and Android today. Linux is next, and macOS and iOS may follow. Website: [axihub.openbit.space](https://axihub.openbit.space).
 
-<!-- Screenshots: add them here once the redesigned interface is ready. Do not use captures of the current interface. -->
-> Screenshots will be added here when the redesigned interface is ready.
+![The desk: every paired device, drawn as the object it is, with its battery and what is new on it](desktop/docs/screenshots/home-5-devices-wide-light.png)
+
+![A phone's page on the computer: its screen live inside the window, its notifications beside it](desktop/docs/screenshots/device-live-wide-light.png)
+
+*Both pictures show the desktop app's built-in demo data.*
 
 ## Status
 
 AxiHub is early. I build it in the open, one phase at a time, and so far it runs on my own devices: a Windows 11 PC, an Android 16 phone running ColorOS, and a Huawei tablet running HarmonyOS 4.3. It has not been tried on much else yet. The network protocol is still unstable, so a new version may not work with an older one.
+
+**Version 0.6.0 is a preview.** Everything it adds (text messages, calls, media, browsing storage, the screen without developer options) was built while no phone was at hand: it has been run against a simulated phone (`axihub-cli simulate phone`), in unit tests and in rendered screens, but not yet on a real phone or tablet. Expect rough edges there; the [device test plan](docs/11-device-test-plan.md) is what comes next. Everything that worked in 0.4.0 keeps working with 0.4.0 devices.
 
 | Feature | Windows | Android | Linux | macOS, iOS |
 |---|---|---|---|---|
@@ -22,9 +27,13 @@ AxiHub is early. I build it in the open, one phase at a time, and so far it runs
 | Notifications with reply, dismiss and a searchable history | Works (shows them) | Built [1] (sends and shows them) | Placeholder | Not started |
 | Send files and links | Works | Built [1] | Untested | Not started |
 | Ring a device | Works | Built [1] | Placeholder | Not started |
-| See and control an Android device's screen | Works, through scrcpy [3] | Works (as the device being viewed) | Untested | Not started |
-| Phone calls on the computer | Proven in a test, not in the app [4] | n/a | Planned | Not started |
-| Text messages (SMS), media control, browsing the phone's storage | Planned | Planned | Planned | Not started |
+| See and control an Android device's screen with developer options (adb) | Works, inside the app [3] | Works (as the device being viewed) | Untested | Not started |
+| See and control an Android screen without developer options | Built [4] | Built (as the device being viewed, and the tablet as viewer) [4] | Untested | Not started |
+| Text messages (SMS) with history, sent through the phone | Built [5] | Built (the phone sends them; any device shows them) [5] | Untested | Not started |
+| Calls: ringing, answer, decline, dial, call history | Built [6] | Built (the phone's calls; the tablet shows them) [6] | Untested | Not started |
+| Call sound through the computer | Built, not in the installer yet [6] | n/a | Planned | Not started |
+| Media control (what is playing, play, pause, skip, volume) | Built | Built | Untested | Not started |
+| Browse another device's photos and files, copy and upload | Built | Built | Untested | Not started |
 
 What the words mean:
 
@@ -36,10 +45,12 @@ What the words mean:
 
 Notes:
 
-1. The Android app has every everyday-sync feature wired to the shared core, with unit tests, and the core starts with all of them on a real phone. Between real devices, only one of them has been seen working so far: text copied on the Windows PC arriving on the Android phone. The rest had not yet been exchanged between the Android app and another device when this was written. On Windows they were checked end to end against the command-line client (`axihub-cli`) running as a second device.
+1. The Android app has every everyday-sync feature wired to the shared core, with unit tests, and the core starts with all of them on a real phone. Between real devices, only one of them has been seen working so far: text copied on the Windows PC arriving on the Android phone. On Windows they were checked end to end against the command-line client (`axihub-cli`) running as a second device.
 2. Android does not let apps read the clipboard in the background. To send copies from Android automatically, a computer starts a small helper on the phone over USB or wireless debugging; it handles text only. Without it, you send the clipboard by hand from a quick-settings tile, the share menu or the app. Content sent to Android is applied automatically.
-3. Mirroring uses [scrcpy](https://github.com/Genymobile/scrcpy) and opens in scrcpy's own window, with a switch between touch input and mouse input. It needs USB debugging or wireless debugging turned on in the device's developer options. Wireless debugging needs Android 11 or later and does not exist on HarmonyOS, so a Huawei tablet needs a cable.
-4. A test program on Windows took a real call from the phone over Bluetooth, with two-way audio through the PC. Answering and dialling from the PC have not been tried, and none of this is in the app yet. Windows lets only one app take a phone's calls, so AxiHub and Phone Link's calling would exclude each other. An Android tablet cannot take a phone's calls at all; Android does not allow it.
+3. The screen is decoded and shown inside the AxiHub window (or in its own window when you pop it out), with a switch between touch input and mouse input. It uses [scrcpy](https://github.com/Genymobile/scrcpy)'s server over adb, so it needs USB debugging or wireless debugging turned on in the device's developer options. Wireless debugging needs Android 11 or later and does not exist on HarmonyOS, so a Huawei tablet needs a cable for this route.
+4. The other route needs no developer options: the phone captures its own screen after Android's consent prompt, which someone at the phone has to accept every time, and takes touches through an accessibility service you switch on once. It stops when the phone locks, protected apps show black, and there is no real mouse or keyboard.
+5. AxiHub reads and sends texts with the SMS permission; it is not your messaging app and changes nothing in it. Android does not let it mark texts as read on the phone.
+6. The phone's calls show on every device, where you can answer (the call is answered on the phone), decline, silence, hang up and dial. Hold, swap and keypad tones are not possible for an app that is not the phone's dialler. Taking the call's sound on a Windows PC goes through Bluetooth hands-free (`phoneline/`); it needs a one-time Windows package registration and is not in the 0.6.0 installer yet. Windows lets only one app take a phone's calls, so this and Phone Link's calling exclude each other. An Android tablet cannot carry a phone's call sound at all.
 
 On Linux, the core and the desktop app are written to build there (KDE Plasma is the reference desktop), but neither has been built or run on Linux yet.
 
@@ -77,6 +88,8 @@ flowchart LR
 | [`desktop/`](desktop/README.md) | The desktop app for Windows and Linux: a Tauri 2 shell in Rust with a React and TypeScript interface |
 | [`android/`](android/README.md) | The Android app, in Kotlin with Jetpack Compose |
 | [`devicetools/`](devicetools/README.md) | `axihub-devicetools`: downloads, checks and runs scrcpy and adb for the desktop app |
+| [`phoneline/`](phoneline/README.md) | `axihub-phoneline`: a phone's call sound on Windows over Bluetooth hands-free |
+| [`website/`](website/README.md) | The project website, a static site |
 | `vendor/` | Patched copies of two local-discovery crates; each folder's `PATCH.md` says what changed and why |
 | [`docs/`](docs/README.md) | Design documents, the protocol, and the contracts between the core and the apps |
 
@@ -89,7 +102,7 @@ Installers are on the [Releases page](https://github.com/omar0alaa/AxiHub/releas
 - Download the Windows installer from the latest release. It has been used on Windows 11 only.
 - The installer is not code-signed yet, so Windows SmartScreen will warn that it does not recognise the app. Choose **More info**, then **Run anyway**. Only do this for an installer you downloaded from this repository.
 - The first time AxiHub starts, Windows Firewall asks whether it may use the network. Allow it on private networks, or your other devices cannot find this one.
-- AxiHub keeps running in the system tray when you close its window. Quit it from the tray icon.
+- The first time you close its window, AxiHub asks whether to keep running in the system tray (so your devices can still reach this PC) or to quit; you can change it in Settings.
 - To show an Android screen, AxiHub downloads scrcpy and adb (about 11 MB) from the scrcpy project the first time you ask for it, and checks the download against a fixed checksum.
 
 ### Android
@@ -99,6 +112,7 @@ Installers are on the [Releases page](https://github.com/omar0alaa/AxiHub/releas
 - The APK is signed with a preview key, not a release key. If a later release is signed with a different key, Android will not install it over this one: you would have to uninstall, reinstall and pair again.
 - **Allow AxiHub to run in the background.** Many Android brands freeze or stop background apps, and a frozen AxiHub cannot answer your other devices. The app's setup screen walks you through notification permission, battery optimisation and your brand's own settings. On ColorOS (OPPO, OnePlus, realme), allow auto launch, allow background activity and lock AxiHub in recent apps. On HarmonyOS, set AxiHub to manage its app launch manually. For other brands, [Don't kill my app!](https://dontkillmyapp.com) explains the settings.
 - To send your notifications to other devices, AxiHub needs notification access. On Android 13 and later, Android first blocks this for apps installed outside an app store: open AxiHub's App info, choose **⋮ > Allow restricted settings**, then grant notification access. The app leads you through it.
+- Texts, calls, files and the screen without developer options are each off until you switch them on in the phone's Settings; each asks for its permissions at that moment and says why. On Android 15 and later the SMS permission is also a restricted setting for apps from outside a store, and the accessibility service for screen control is one from Android 13.
 
 ### Linux
 
@@ -133,7 +147,7 @@ To work on the desktop interface without the network or any device, run `pnpm de
 
 ## Privacy and security
 
-**What stays on your devices.** Everything AxiHub syncs (clipboard content, notifications and their history, files and links) goes from one of your devices to another and nowhere else, except that it may pass, encrypted, through a relay (see below). There is no AxiHub server, no account and no telemetry. Each device keeps its own copy of the notification history; the titles, texts and action labels in it are encrypted on disk with a key derived from the device's secret key.
+**What stays on your devices.** Everything AxiHub syncs (clipboard content, notifications and their history, text messages, call history, what is playing, files and links, screens) goes from one of your devices to another and nowhere else, except that it may pass, encrypted, through a relay (see below). There is no AxiHub server, no account and no telemetry. Each device keeps its own copy of the notification, text-message and call history and of its activity log; the titles, texts, numbers and names in them are encrypted on disk with a key derived from the device's secret key. Another device can browse only the folders a device chose to share, and only read and copy from them.
 
 **What is encrypted on the way.** All traffic between your devices travels over QUIC connections, which are always encrypted (TLS 1.3), and both ends prove their identity with their keys. This includes traffic that passes through a relay. A device you have not paired can do only one thing: ask to pair. A device considers such requests only while pairing is open on it, limits how often each one may ask, and never accepts one without your confirmation.
 
@@ -159,12 +173,12 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
-Pairing, device status and everyday sync are built, and Android screens open through scrcpy. Next:
+Pairing, device status, everyday sync, Android screens inside the app, and (in the 0.6.0 preview) texts, calls, media, storage and a screen route without developer options are built. Next:
 
+- Test 0.6.0 on real phones and tablets, fix what that finds, and ship call sound through the PC in the installer.
 - Check everyday sync end to end between Android and Windows, and use it daily until it holds up for a week without manual fixes.
-- Show Android screens inside the AxiHub window instead of scrcpy's own window, and later find a route that does not need developer options.
 - Build and test the desktop app on Linux, with KDE Plasma first.
-- Media control and browsing the phone's storage; then text messages, calls on the computer, and contact names.
+- Contact names and a contact list for texts and calls.
 - Later: using a phone as a touchpad, one keyboard and mouse across computers, controlling a computer remotely, a tablet as a second screen, and clients for macOS and iOS.
 
 The full plan, with exit criteria for each phase, is in [docs/06-roadmap.md](docs/06-roadmap.md).
@@ -187,7 +201,7 @@ AxiHub stands on a lot of other people's work. In particular:
 - [UniFFI](https://github.com/mozilla/uniffi-rs), by Mozilla, which connects the Rust core to Kotlin.
 - [Jetpack Compose and AndroidX](https://developer.android.com/jetpack), including CameraX, [ZXing](https://github.com/zxing/zxing) for QR codes, and [JNA](https://github.com/java-native-access/jna).
 - [SQLite](https://sqlite.org) through [rusqlite](https://github.com/rusqlite/rusqlite), [Tokio](https://tokio.rs), [rustls](https://github.com/rustls/rustls), [RustCrypto](https://github.com/RustCrypto) and [BLAKE3](https://github.com/BLAKE3-team/BLAKE3).
-- [Lucide](https://lucide.dev) icons, and the [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) typefaces.
+- [Lucide](https://lucide.dev) icons, the [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) typeface, and [three.js](https://threejs.org) for the website's 3D desk.
 
 [KDE Connect](https://kdeconnect.kde.org), [Sefirah](https://github.com/shrimqy/Sefirah), [MyPhone](https://github.com/BestOwl/MyPhone) and [LocalSend](https://localsend.org) showed what is possible and how others solved the same problems. AxiHub uses them as references only; none of their code is copied.
 
