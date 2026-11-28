@@ -48,6 +48,21 @@ pub fn screen_fetch_tools(state: State<'_, ScreenState>) {
     state.0.fetch_tools();
 }
 
+/// Installs the screen tools from a file the user picks (the pinned release archive, checked by its
+/// SHA-256), for a computer that cannot download it. Returns false when the picker was cancelled.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn screen_install_tools_file(app: tauri::AppHandle, state: State<'_, ScreenState>) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().set_title("Choose the screen tools archive").add_filter("Archive", &["zip", "tar", "gz", "xz"]).blocking_pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(path) = picked.and_then(|f| f.into_path().ok()) else { return Ok(false) };
+    state.0.install_tools_from(path);
+    Ok(true)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 pub async fn screen_update_settings(state: State<'_, ScreenState>, patch: ScreenSettingsPatch) -> Reply<ScreenSnapshot> {
     let inner = state.0.clone();

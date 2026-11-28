@@ -1,0 +1,8 @@
+/* AxiHub desktop: the Calls paper beyond the prototype's sheet (phase3.css): the setup card's error line, an empty
+   history, older calls. */
+.cs-err { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; font-size: 13.5px; color: var(--danger); max-width: 62ch; }
+.cs-err svg { margin-top: 2px; }
+.cempty { margin: 12px 0 0; padding: 14px; border-radius: var(--r-md); background: var(--paper-2); color: var(--ink-2); font-size: 14.5px; }
+.chist .loadmore { margin-top: 10px; }
+.chist .fs-wait { padding: 12px 0; }
+.crow .av { font-size: 14.5px; }

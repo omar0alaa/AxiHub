@@ -6,7 +6,7 @@
 //! - title, text, and an attribution line "App · Device";
 //! - for the first action that takes text: a reply box with a Send button next to it;
 //! - the other plain actions, up to three;
-//! - a Dismiss button.
+//! - a Dismiss button (not for a text from the phone, whose notification offers Mark as read and Open).
 //!
 //! Every button activates in the foreground, which on an unpackaged app raises the toast's own
 //! `Activated` event while the app runs. The `arguments` say which button it was.
@@ -112,10 +112,12 @@ pub fn toast_xml(n: &Presented) -> String {
             escape(&action_arguments(&a.id))
         ));
     }
-    xml.push_str(&format!(
-        "<action content=\"Dismiss\" arguments=\"{}\" activationType=\"foreground\"/>",
-        escape(&action_arguments(DISMISS))
-    ));
+    if n.dismiss {
+        xml.push_str(&format!(
+            "<action content=\"Dismiss\" arguments=\"{}\" activationType=\"foreground\"/>",
+            escape(&action_arguments(DISMISS))
+        ));
+    }
     xml.push_str("</actions></toast>");
     xml
 }
@@ -156,6 +158,7 @@ mod tests {
             device_name: "Pixel phone".into(),
             actions,
             icon_path: None,
+            dismiss: true,
         }
     }
 

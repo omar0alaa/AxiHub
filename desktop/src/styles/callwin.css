@@ -1,0 +1,36 @@
+/* AxiHub desktop: the incoming-call window (design/tabletop/spec/phase3.md 3.1, 3.2; from the prototype's
+   css/phase3.css). In the product it is a small window of its own (callwin.html): `.callwin--window` fills it.
+   With the mock backend the same card is drawn over the page at the bottom right, as the prototype does. */
+.callwin { position: fixed; right: 20px; bottom: 20px; z-index: 320; width: 400px; max-width: calc(100vw - 32px); padding: 14px; background: var(--paper); border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--paper-line), 0 24px 60px -16px rgba(0,0,0,.45), 0 4px 12px rgba(0,0,0,.12); will-change: transform; }
+.cw-top { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 14px; align-items: center; }
+.cw-obj { height: 68px; display: flex; align-items: flex-end; justify-content: center; }
+.cw-obj .dv-shadow { display: none; }
+.cw-obj .dv { flex: none; }
+.cw-who { min-width: 0; }
+.cw-k { display: block; font-size: 12.5px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-who b { display: block; font-size: 21px; font-weight: 680; letter-spacing: -.015em; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-who > span:last-child { display: block; font-size: 14px; color: var(--ink-2); }
+.cw-min { align-self: start; }
+.cw-acts { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; margin-top: 14px; }
+.cw-acts .btn { height: 44px; padding: 0 10px; font-size: 14.5px; }
+.cw-acts--call { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.cw-acts--call .btn { padding: 0 14px; }
+.cw-acts--call .cw-tg { flex: 1; }
+.cw-acts--call .cw-hang { flex: 1.3; }
+.cw-tg[aria-pressed="true"] { background: var(--ink); color: var(--ink-inv); }
+.cw-sound { display: flex; align-items: center; gap: 10px; margin-top: 14px; min-height: 40px; }
+.cw-sl { font-size: 13.5px; color: var(--ink-2); font-weight: 600; }
+.cw-seg { height: 40px; align-items: center; }
+.cw-seg button { display: inline-flex; gap: 6px; align-items: center; padding: 0 10px; height: 34px; font-size: 13.5px; }
+.cw-where { font-size: 13.5px; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; }
+.cw-note { margin: 10px 2px 0; font-size: 13px; color: var(--ink-2); }
+.cw-note .lnk { font-size: 13px; padding: 2px 4px; margin: -2px 0; }
+.cw-note.bad { color: var(--danger); }
+.cw-ended { grid-column: 1 / -1; margin: 0; padding: 11px 0; font-weight: 600; color: var(--ink-2); }
+.cw-end { background: var(--danger); color: #fff; box-shadow: none; }
+@media (hover: hover) and (pointer: fine) { .cw-end:hover:not(:disabled) { background: var(--danger) !important; opacity: .9; } }
+
+/* Its own window: the card is the window (the window's own rounded corners and shadow are Windows'). */
+html.cw-html, html.cw-html body { margin: 0; height: auto; min-height: 0; background: var(--paper); overflow: hidden; }
+.callwin.callwin--window { position: static; width: auto; max-width: none; border-radius: 0; box-shadow: none; }

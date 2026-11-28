@@ -6,12 +6,35 @@
  * declared with `#[tauri::command(rename_all = "snake_case")]` so the names match
  * (Tauri's default would expect camelCase). Failed commands reject with the core's
  * `{kind, message}`, which becomes a HubError. See src-tauri/src/hub/mod.rs, and
- * src-tauri/src/phase2/commands.rs for phase 2.
+ * src-tauri/src/phase2/commands.rs for phase 2, src-tauri/src/phase3/commands.rs for phase 3. Files of the
+ * core's data folder (thumbnails, quick-look copies, media pictures) are shown through the asset protocol.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   toHubError,
+  type ActivityEntry,
+  type CallAction,
+  type CallInfo,
+  type CallRecord,
+  type ClipboardRecord,
+  type MediaAction,
+  type MediaState,
+  type NetworkHealth,
+  type NotificationApp,
+  type PhoneApps,
+  type NotificationAppMode,
+  type ScreenSession,
+  type ScreenSessionStart,
+  type SimInfo,
+  type SmsMessage,
+  type SmsSendRequest,
+  type SmsSettings,
+  type SmsThread,
+  type StorageListing,
+  type StorageRoot,
+  type StorageSettings,
+  type StorageSort,
   type ClipboardContent,
   type ClipboardSettings,
   type DeviceId,
@@ -179,6 +202,120 @@ export class TauriHub implements HubApi {
   }
   stop_ring(device_id: DeviceId) {
     return call<void>("stop_ring", { device_id });
+  }
+
+  // ---- phase 3
+
+  get_network_health() {
+    return call<NetworkHealth>("get_network_health");
+  }
+  get_last_clipboard_for(device_id: DeviceId) {
+    return call<ClipboardRecord | null>("get_last_clipboard_for", { device_id });
+  }
+  list_remote_notification_apps(source: DeviceId) {
+    return call<NotificationApp[]>("list_remote_notification_apps", { source });
+  }
+  get_phone_apps(source: DeviceId) {
+    return call<PhoneApps>("get_phone_apps", { source });
+  }
+  set_remote_notification_app_mode(source: DeviceId, app_id: string, mode: NotificationAppMode) {
+    return call<void>("set_remote_notification_app_mode", { source, app_id, mode });
+  }
+  list_activity(device_id: DeviceId | null, before_id: number | null, limit: number) {
+    return call<ActivityEntry[]>("list_activity", { device_id, before_id, limit });
+  }
+  clear_activity(device_id: DeviceId | null) {
+    return call<number>("clear_activity", { device_id });
+  }
+  add_activity(kind: string, device_id: DeviceId | null, detail: Record<string, string>) {
+    return call<ActivityEntry>("add_activity", { kind, device_id, detail });
+  }
+  list_sms_threads(source: DeviceId, before_time: number | null, before_thread: string | null, limit: number, query: string | null) {
+    return call<SmsThread[]>("list_sms_threads", { source, before_time, before_thread, limit, query });
+  }
+  list_sms(source: DeviceId, thread: string, before_time: number | null, before_id: string | null, limit: number) {
+    return call<SmsMessage[]>("list_sms", { source, thread, before_time, before_id, limit });
+  }
+  send_sms(source: DeviceId, address: string, body: string, sim: number | null) {
+    return call<SmsSendRequest>("send_sms", { source, address, body, sim });
+  }
+  sms_mark_read(source: DeviceId, thread: string) {
+    return call<void>("sms_mark_read", { source, thread });
+  }
+  list_sms_sims(source: DeviceId) {
+    return call<SimInfo[]>("list_sms_sims", { source });
+  }
+  clear_sms_history(source: DeviceId | null) {
+    return call<void>("clear_sms_history", { source });
+  }
+  get_sms_settings() {
+    return call<SmsSettings>("get_sms_settings");
+  }
+  update_sms_settings(patch: Partial<SmsSettings>) {
+    return call<SmsSettings>("update_sms_settings", { patch });
+  }
+  list_calls(source: DeviceId | null) {
+    return call<CallInfo[]>("list_calls", { source });
+  }
+  call_control(source: DeviceId, call_id: string, action: CallAction) {
+    return call<void>("call_control", { source, call_id, action });
+  }
+  call_dial(source: DeviceId, number: string, sim: number | null) {
+    return call<void>("call_dial", { source, number, sim });
+  }
+  call_route(source: DeviceId, call_id: string, to: "pc" | "phone") {
+    return call<void>("call_route", { source, call_id, to });
+  }
+  list_call_history(source: DeviceId, before_time: number | null, before_id: string | null, limit: number, query: string | null) {
+    return call<CallRecord[]>("list_call_history", { source, before_time, before_id, limit, query });
+  }
+  list_media() {
+    return call<MediaState[]>("list_media");
+  }
+  media_command(source: DeviceId, session_id: string, action: MediaAction, position_ms: number | null) {
+    return call<void>("media_command", { source, session_id, action, position_ms });
+  }
+  set_media_volume(source: DeviceId, level: number) {
+    return call<void>("set_media_volume", { source, level: Math.round(level) });
+  }
+  async media_art_url(hash: string) {
+    const path = await call<string | null>("get_media_art", { hash });
+    return path ? convertFileSrc(path) : null;
+  }
+  get_storage_settings() {
+    return call<StorageSettings>("get_storage_settings");
+  }
+  update_storage_settings(patch: Partial<StorageSettings>) {
+    return call<StorageSettings>("update_storage_settings", { patch });
+  }
+  storage_roots(device_id: DeviceId) {
+    return call<StorageRoot[]>("storage_roots", { device_id });
+  }
+  storage_list(device_id: DeviceId, root: string, path: string, cursor: string | null, limit: number, sort: StorageSort, descending: boolean) {
+    return call<StorageListing>("storage_list", { device_id, root, path, cursor, limit, sort, descending });
+  }
+  async storage_thumbnail_url(device_id: DeviceId, root: string, path: string, max_px: number) {
+    const file = await call<string | null>("storage_thumbnail", { device_id, root, path, max_px: Math.round(max_px) });
+    return file ? convertFileSrc(file) : null;
+  }
+  storage_fetch(device_id: DeviceId, root: string, paths: string[], dest_dir: string | null) {
+    return call<Transfer>("storage_fetch", { device_id, root, paths, dest_dir });
+  }
+  async storage_open(device_id: DeviceId, root: string, path: string) {
+    const file = await call<string>("storage_open", { device_id, root, path });
+    return { path: file, url: convertFileSrc(file) };
+  }
+  send_files_to(device_id: DeviceId, paths: string[], root: string, dir_path: string) {
+    return call<Transfer>("send_files_to", { device_id, paths, root, dir_path });
+  }
+  screen_session_start(device_id: DeviceId, audio: boolean) {
+    return call<ScreenSessionStart>("screen_session_start", { device_id, audio });
+  }
+  screen_session_stop(session_id: string) {
+    return call<void>("screen_session_stop", { session_id });
+  }
+  list_screen_sessions() {
+    return call<ScreenSession[]>("list_screen_sessions");
   }
 
   async on<E extends HubEventName>(event: E, handler: (payload: HubEvents[E]) => void): Promise<Unsubscribe> {

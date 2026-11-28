@@ -345,6 +345,7 @@ pub fn present(app: &AppHandle, ev: &NotificationChanged, device_name: &str, ico
         device_name: device_name.to_string(),
         actions: item.actions.iter().map(|a| PresentedAction { id: a.id.clone(), label: a.label.clone(), input: a.input }).collect(),
         icon_path,
+        dismiss: true,
     };
     sink(app)?.show(&presented).map_err(|e| e.to_string())?;
     state.presented.lock().unwrap().insert(id.clone(), Target::Notification { source: item.source.clone(), key: item.key.clone() });
@@ -389,6 +390,7 @@ pub fn on_link_received(app: &AppHandle, ev: &LinkReceived, open_links: bool) {
         device_name: device_name.clone(),
         actions: if is_web { vec![PresentedAction { id: "open".into(), label: "Open".into(), input: false }] } else { vec![] },
         icon_path: None,
+        dismiss: true,
     };
     let shown = sink(app).and_then(|s| s.show(&presented).map_err(|e| e.to_string()));
     match shown {

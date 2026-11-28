@@ -2,13 +2,19 @@
 
 The desktop app for AxiHub: a Tauri 2 shell (Rust) with a React + TypeScript UI built by Vite. It targets Windows 11 now and Linux with KDE Plasma (Wayland and X11) next.
 
-**Status (phase 3, Android screens):** the app runs on the shared Rust core (`../core`, 0.3.0) and shows, pairs with and syncs with real devices: phase 1 ([app contract](../docs/08-app-contract.md)) and phase 2 (clipboard, notifications with history, files and links, ring; [phase 2 contract](../docs/09-phase2-contract.md)). Phase 3 adds a **Screen** view for Android devices: their screen in scrcpy's own window, with a touch/mouse input switch, through the device-tools library (`../devicetools`), and the Android **clipboard worker** (automatic clipboard from the device). See [Phase 3: Android screens](#phase-3-android-screens).
+**Status (phase 3, Android screens):** the app runs on the shared Rust core (`../core`, 0.6.0) and shows, pairs with and syncs with real devices: phase 1 ([app contract](../docs/08-app-contract.md)) and phase 2 (clipboard, notifications with history, files and links, ring; [phase 2 contract](../docs/09-phase2-contract.md)). Phase 3 adds Android screens through the device-tools library (`../devicetools`): adb, the screen tools, wireless debugging, the scrcpy viewer window, and the Android **clipboard worker** (automatic clipboard from the device). See [Phase 3: Android screens](#phase-3-android-screens). **Live screens inside the app** (the device's screen decoded and drawn by the web view, with touch and mouse control) are built as an engine, a delivery path and a framework-free player; see [Live screens inside the app](#live-screens-inside-the-app).
+
+**The interface is the Tabletop design** (`../design/tabletop/`): the home screen is a desk with every device drawn as itself, and a device's page has its live screen as the centrepiece, started when the page opens, with a remote beside it and a pop-out window per device. See [The interface (Tabletop)](#the-interface-tabletop).
 
 - The UI for phase 2 runs on the real core and, unchanged, on the **mock backend** (`pnpm dev:mock`). Which phase 2 areas a device shows comes from the capabilities the core reports, so a paired phone or tablet that still runs the phase 1 app (it announces only `status`) shows them as not available, without errors.
 - The Windows platform pieces (clipboard listener and writer, system notifications with reply, file pickers and "show in folder", the ring sound, opening links) are driven by the core's events (`src-tauri/src/hub/mod.rs`, `src-tauri/src/phase2/`). They can also be driven on their own from a hidden **Platform checks** page. Linux has the same interfaces with stub implementations.
 - Checked end to end on Windows 11 against `axihub-cli` as a second device (see [Phase 2: what runs where](#phase-2-what-runs-where)).
+- **Phase 3 on core 0.6.0** ([phase 3 contract](../docs/10-phase3-contract.md), design `spec/phase3.md`): a device page has papers (Overview, Messages, Calls, Files) with a switcher in the top bar; texts with search, SIM choice, send states and a reply toast (a Windows notification with a reply box when the window is not in front); calls with a separate always-on-top call window that never takes focus, history and a dial pad; media controls per device and this PC as a media source (Windows media session, art as `media_art`); a file browser for the phone's folders and "Folders your devices can open"; the screen without debugging (`screen_session_*`, drawn by the same WebCodecs player as the adb route). Shell code: `src-tauri/src/phase3/` and `src-tauri/src/screen/basic.rs`.
+- **Call audio** goes through `../phoneline` (Helper backend at `<resources>/phoneline/axihub-phoneline-host.exe`). `AXIHUB_PHONELINE=fake:<scenario>` runs its in-process fake instead, for testing without a phone or a registered package; the package is registered only when the user clicks the setup card's button. Without call audio, answering and dialling still reach the phone through the core.
 
-![Device page, light](docs/screenshots/device-light.png)
+![The desk, light](docs/screenshots/home-wide-light.png)
+
+![A phone's page with its live screen (mock), dark](docs/screenshots/device-live-wide-dark.png)
 
 ## Running it
 
@@ -25,9 +31,9 @@ pnpm tauri build --debug  # the app and its installers (MSI and NSIS on Windows)
 
 The first Rust build compiles the core and iroh and takes a few minutes. The app starts the core when it starts, keeps running in the tray when the window is closed, and closes the core cleanly when you choose Quit, so other devices see a proper disconnect.
 
-- **Android screens:** the screen tools (the pinned scrcpy 5.0.1 release with its adb, about 11 MB) are downloaded on first use, from a device's Screen tab or Settings, into `%LOCALAPPDATA%\dev.axihub.desktop\devicetools` (`<AXIHUB_DATA_DIR>\devicetools` for a test copy). The Screen feature's own settings and memory are in `%APPDATA%\dev.axihub.desktop\screen.json` (`<AXIHUB_DATA_DIR>\shell\screen.json`). The core's data folder is not touched.
+- **Android screens:** the screen tools (the pinned scrcpy 5.0.1 release with its adb, about 11 MB) are downloaded on first use, from a device's page or Settings › Screen view, into `%LOCALAPPDATA%\dev.axihub.desktop\devicetools` (`<AXIHUB_DATA_DIR>\devicetools` for a test copy). The Screen feature's own settings and memory are in `%APPDATA%\dev.axihub.desktop\screen.json` (`<AXIHUB_DATA_DIR>\shell\screen.json`). The core's data folder is not touched.
 - **Where it keeps its data:** `%APPDATA%\AxiHub` on Windows, `~/.local/share/axihub` on Linux: `secret_key.dpapi` (the device key, encrypted for the current Windows user; on Linux the core's plain-file fallback `secret_key.hex` until a Secret Service store exists), `settings.json`, `paired.json`, `features.json` (clipboard, notification and file settings, including `silent_devices` and `open_links`), `history.db` (notification history, SQLite, titles and texts encrypted with a key derived from the device key), `icons/` (notification icons), `clipboard/` (the last clipboard images of this run) and `logs/` (Export logs writes there). Window size and position are kept by Tauri's window-state plugin under `%APPDATA%\dev.axihub.desktop`. The shell's own cache (the app icon for system notifications, and clipboard images on their way to the core, deleted again at once) is under `%LOCALAPPDATA%\dev.axihub.desktop`. Received files go to `Downloads\AxiHub` unless changed in Settings.
-- **A test identity:** set `AXIHUB_DATA_DIR` to a folder to run a copy with its own key, settings and paired list (the real data is then untouched). The app is single-instance, so stop the normal copy first.
+- **A test identity:** set `AXIHUB_DATA_DIR` to a folder to run a copy with its own key, settings and paired list (the real data is then untouched). A debug build with `AXIHUB_DATA_DIR` set is a **test copy**: it skips the single-instance and window-state plugins, so it runs beside the normal copy and does not move its window, and keeps the shell's own files (`shell.json`, `screen.json`) under `<AXIHUB_DATA_DIR>\shell`.
 - **Device type and name:** the device is a `laptop` when the computer has a battery and a `desktop` otherwise. Its name on first run is the computer name; rename it in Settings.
 - **Windows Firewall** asks once for each new executable path when the app first listens (every new build folder asks again during development). Allow it on private networks, or other devices on the network cannot find this one.
 - **Start at login** (Settings) writes the login item through tauri-plugin-autostart (a `--minimized` start stays in the tray). It is off by default. The core only stores the setting; the app applies it, and on every start the real login item wins over the stored value (so removing it in Task Manager is respected).
@@ -56,7 +62,10 @@ The mock (`src/api/mock/`) simulates:
 - **ring:** ringing an online device (`ring_state_changed` follows: started, stopped here, silenced there after 25 s, lost when the device drops); another device ringing this computer (no sound in the mock).
 - **Android screens** (`MockScreen.ts`, phase 3): the tools not downloaded (the default, as on a first run), downloading with progress (11 MB in about 3 s), a failed download; adb running on the shared port, or another adb version in the way; the phone over wireless debugging (switched off, connected, its pairing lost, the pairing dialog open: discovery finds it and the code `123456` pairs); the tablet on a cable (it has no wireless debugging: unplugged, waiting for "Allow USB debugging?", connected, plugged in but not recognised, so it asks which device it is); mirror sessions (opening in 0.9 s, switching input mode, reopening for a changed option, the window closed by the user, the device dropping); the clipboard worker (not running on the phone, so the offer appears when it connects; running after Start; unavailable on the tablet, whose app is too old in the mock); and the wireless-debugging grant (refused as on ColorOS until "Disable permission monitoring" is simulated, then granted).
 
-The lilac **Mock data** strip at the top of every screen has a **Simulate** menu to drive the rest (its Android groups switch the tools, an adb conflict, a failing download, the phone's and the tablet's connection, a closed mirror window, a restart, and the ColorOS developer option): pairing requests and outcomes, each kind of notification (including one from an Off app, which arrives nowhere), a dismissal on the phone, clipboard text or an image, incoming files (with and without needing your OK), the next files sent being declined, a link, the phone ringing this computer and stopping, the phone being silenced after you rang it, taking devices offline and online, and hiding nearby devices. The window title also reads "AxiHub (mock data)". None of these marks appears in real mode.
+- **Live screens** (`src/live/mockScreen.ts`): with the mock, a device's page plays a synthetic screen drawn on the canvas (a home screen of app tiles, an opened app, the recent apps; the tablet in landscape) that follows touch and mouse input, Back, Home and Recents, and can drop its connection (retried at 4, 8 and 16 s), go dark (the device's own screen off) or fail to start (the review URLs below).
+- **The desk** (`MockHubOptions.scenario`): `desk` (the default on the dev server) is this PC, Pixel phone, MatePad tablet and Linux laptop (asleep, on the shelf); `extraDevices` adds up to five more (Work laptop, Living room tablet, Office desktop, Old phone, Spare phone) for crowded desks; `phone` is this PC and the phone; `empty` is the first run.
+
+The **Mock data** chip in the top bar (shown only with the mock) opens a menu that drives the rest: a notification arriving, photos arriving (saved, or asking first), a link, the clipboard, being rung, a computer asking to pair, a failing send, devices sleeping and waking; the live screen dropping or going dark, wireless debugging off, the tablet's cable unplugged or asking "Allow USB debugging?", the screen tools missing or failing to download, another Android tool in the way, both devices popped out side by side; desks of 1, 2, 4, 5 and 9 devices; every problem on one page, a failed start, the platform checks; theme and reduced motion. The window title also reads "AxiHub (mock data)". None of these marks appears in real mode.
 
 Mock choices where the contract is silent (to confirm against the core):
 
@@ -76,7 +85,8 @@ Mock choices where the contract is silent (to confirm against the core):
 - **Notifications:** show a test notification (with or without a reply box), reply, press Mark as read or Dismiss in the system notification and see what came back, or withdraw it as if dismissed on its device.
 - **Files:** the native picker, "show in folder" for the first picked file, the last files dropped on the window, the default receive folder.
 - **Ring:** play and stop the ring sound. **Link:** open a link (non-web links are refused).
-- **Screen (Android):** the tools and the adb server, every adb device with its identity status, and per device Mirror, Switch input mode, Stop, Worker status and Start worker. These address a device by its adb serial (`adb:<serial>`, accepted by the shell in debug builds only), so a test copy that is not paired with the device can still drive it.
+- **Screen (Android):** the tools and the adb server, every adb device with its identity status, and per device Mirror, Switch input mode, Stop, **Open in a page** (as a phone or a tablet: the Tabletop device page with its live screen, remote and pop-out, for a device the test copy is not paired with), Worker status and Start worker. These address a device by its adb serial (`adb:<serial>`, accepted by the shell in debug builds only), so a test copy that is not paired with the device can still drive it.
+- **Fake device:** an adb port and serial for `axihub-fake-device` (see the device-tools README), opened as a phone or a tablet page. The page's live screen, remote and pop-out window then run against the fake, which streams a looping H.264 file and logs every control message: that is how pop-out windows were tested without touching a real device. The port is kept in the web view's storage (`axihub.debug.fakeAdb`) and passed as the stream's `debug_adb_port`, which release builds ignore.
 
 Release builds refuse every one of these commands; the page says so in a browser or a release build.
 
@@ -84,17 +94,19 @@ The shared checks: `pnpm check` (type-check, lint, unit tests) and `pnpm build`;
 
 ### Review URLs (development only)
 
-On the Vite dev server, query parameters open a given state without clicking. They do nothing in production builds. See `src/app/review.ts`.
+With the mock backend (dev server or mock build), query parameters open a given state without clicking; they mirror the Tabletop prototype's. They do nothing with the real backend. See `src/app/review.ts`.
 
 | Parameter | Effect |
 |---|---|
-| `?view=add`, `settings`, `logs`, `self`, `dev`, `device:2` | Open that page first |
-| `?tab=overview`, `screen`, `notifications`, `files`, `details` | With `view=device:<n>`, open that view of the device |
-| `?screen=first-use`, `fetching`, `failed-download`, `ready`, `session`, `phone-off`, `phone-pairing`, `tablet-prompt`, `tablet-unknown`, `conflict`, `closed` | The mock's Android screen state at start (`device:1` is the phone, `device:2` the tablet) |
-| `?theme=light` or `dark` | Force a theme |
-| `?simulate=pair`, `pair-wait`, `incoming` | Put the mock into a pairing state |
-| `?simulate=ring`, `offer`, `link`, `transfer`, `offline` | This computer rung; files waiting for an answer; a link arriving; a large file being sent; the phone going offline |
-| `?mock=empty`, `slow`, `fail`, `phase1` | No devices; a start-up that never finishes; a start-up error; a hub without phase 2 (what a phase 1 peer looks like) |
+| `?view=home`, `device`, `history`, `pair`, `settings`, `log`, `transfers`, `thisdevice`, `appmodes`, `firstrun`, `errors`, `dev`; `?mock=fail` | Open that page first (`errors` is every problem state on one page; `mock=fail` the failed start) |
+| `&device=phone`, `tablet`, `laptop`, `pc` | Which device `view=device` shows (default the phone) |
+| `&live=starting`, `lost`, `failed`, `popped`, `off`, `mouse`, `asleep`, `focus`, `wireless`, `cable`, `allow`, `tools`, `adb` | The live screen's state on the device page: starting, the connection lost (retrying), could not get it back, in its own window, stopped, mouse mode, the device's screen off, the control hint; or the help instead: wireless debugging off, the cable unplugged, "Allow USB debugging?", tools not downloaded, another Android tool in the way |
+| `&state=ringing`, `reply`, `notify`, `offline`, `two-popped` | A device ringing; a reply open; a notification just arrived; the history while the device is asleep; two devices popped out |
+| `&count=1`, `2`, `5`, `9` | How many devices are on the desk (1 is the first run) |
+| `&step=code` (pair), `progress`, `done` (a file being sent, sent) | |
+| `&prompt=files`, `saved`, `link`, `ring`, `pairreq`, `failed` | An incoming prompt or toast: files asking first, files saved, a link, this PC rung, a pairing request, a failed send |
+| `&sec=<settings section>`, `&theme=light` or `dark`, `&motion=reduced` | |
+| `?mock=empty`, `slow`, `phase1` | No devices; a start-up that never finishes; a hub without phase 2 |
 
 ## The backend switch
 
@@ -127,22 +139,37 @@ desktop/
 │   │   ├── select.ts           Picks mock or Tauri at start-up
 │   │   ├── mock/               MockHub, its phase 2 simulation (phase2.ts, notificationFixtures.ts), MockScreen, and tests
 │   │   └── tauri/TauriHub.ts   invoke() and listen() with the contract's names
+│   ├── screen-player/          Live screens: the framework-free player (WebSocket, WebCodecs, canvas, input) and its tests
+│   ├── screen-lab/             The screen lab page (debug builds; screen-lab.html at the project root)
 │   ├── state/                  HubStore (event-fed state, phase 2 included), ScreenStore, and React bindings
-│   ├── lib/                    View logic: formatting, devices, features (availability), notifications, transfers, screen, prefs
-│   ├── app/                    App, Shell (rail + page, drops, incoming events), routes, dev review hooks
+│   ├── lib/                    View logic: formatting, devices, features (availability), notifications, transfers, screen
+│   ├── tabletop/               The device drawings: model specs in mm (models.ts), the desk layout (layout.ts), the
+│   │                           drawing and its faces (Device.tsx, Face.tsx), lift/hop/ring motion, desk data (useDesk.ts)
+│   ├── live/                   Live sessions: LiveStore (start, retry, stop, pop-out hand-over), the real and mock
+│   │                           sources, the mock's synthetic screen, pop-out hosts (native windows, or in-page)
+│   ├── motion/spring.ts        The springs (snappy, smooth, bouncy, gentle, drag), FLIP, reduced motion
+│   ├── app/                    App (top bar, page host, keyboard), routes and page transitions (pick-up, put-down),
+│   │                           drag and drop onto devices, sending, prefs, the activity log, review hooks
+│   ├── popout/main.tsx         A pop-out window's page (popout.html at the project root)
 │   ├── views/
-│   │   ├── device/             The device page: head, view tabs, Overview, Screen, Notifications, Files, Details, rows, dialogs
-│   │   ├── IncomingEvents.tsx  Prompts and toasts for what arrives while the user is elsewhere
-│   │   ├── DevPanel.tsx        Platform checks (debug builds)
-│   │   └── ...                 Rail, SelfPage, Settings, Log, MockStrip, pairing/
-│   ├── ui/                     Buttons, switch, lamp, dialog, menu, toasts, sections, page tabs
-│   └── styles/                 tokens.css, base.css, app.css
+│   │   ├── home/               The desk: devices, shelf, footprint, notification slips; shelves on narrow windows
+│   │   ├── device/             The device page: the stage (live screen, states, remote, help cards), the sheet
+│   │   │                       (actions, notifications, clipboard, files, settings), notification slips
+│   │   ├── pair/, history/, settings/, transfers/, activity/, thispc/, appmodes/, firstrun/, problems/, popout/
+│   │   ├── Incoming.tsx        Prompts and toasts for what arrives while the user is elsewhere
+│   │   ├── MockMenu.tsx        The Mock data menu (mock only)
+│   │   └── DevPanel.tsx        Platform checks (debug builds)
+│   ├── ui/                     Icons, buttons, switch, segmented control, dialog, menu, toasts
+│   ├── assets/fonts/           Bricolage Grotesque (variable, latin and latin-ext) and its OFL licence
+│   └── styles/                 tokens.css, fonts.css, desk.css (the drawings), app.css, more.css
 ├── src-tauri/                  Rust shell (standalone Cargo project)
 │   ├── src/lib.rs              Builder: plugins, commands, close-to-tray, drops, exit handling
+│   ├── src/popout.rs           Pop-out windows: open, focus, close, list; placement beside the last one
 │   ├── src/hub/mod.rs          The core: start, every phase 1 command, event forwarding, clean shutdown
 │   ├── src/phase2/             Phase 2: contract commands, the seam, the platform half of the core's events
 │   ├── src/platform/           Platform pieces: clipboard/, notify/, ring/, files.rs, link.rs (Windows; Linux stubs)
-│   ├── src/screen/             Phase 3: tools, adb, device watcher and matching, mirror sessions, clipboard worker
+│   ├── src/screen/             Phase 3: tools, adb, device watcher and matching, mirror sessions, clipboard worker,
+│   │                           live.rs (live screens: embedded sessions over a local WebSocket)
 │   ├── src/dev.rs              Platform checks commands (debug builds)
 │   ├── src/window.rs, tray.rs, autostart.rs
 │   ├── sounds/ring.wav         The ring sound (generated, see below)
@@ -151,7 +178,7 @@ desktop/
 │   └── tauri.conf.json
 ├── docs/screenshots/           The UI in mock mode (headless-browser renders, synthetic data only)
 ├── .env, .env.mock             The backend flag (see The backend switch)
-├── PRODUCT.md, DESIGN.md       Product context and the design system
+├── PRODUCT.md, DESIGN.md       Product context; DESIGN.md points to the Tabletop spec and notes the implementation
 └── app-icon.svg                Source of the app icon
 ```
 
@@ -210,21 +237,21 @@ The shell embeds `axihub-devicetools` (`../devicetools`, by path, `default-featu
 
 ### What it does
 
-- **Tools.** At start the shell looks for an installed bundle (every file is checked against what was recorded when it was installed). If there is none, nothing runs until the user downloads it (a device's Screen tab, or Settings > Android devices). The download is the pinned scrcpy v5.0.1 release, checked against the SHA-256 built into the library; progress reaches the UI at most every 150 ms.
+- **Tools.** At start the shell looks for an installed bundle (every file is checked against what was recorded when it was installed). If there is none, nothing runs until the user downloads it (a device's page, or Settings › Screen view). The download is the pinned scrcpy v5.0.1 release, checked against the SHA-256 built into the library; progress reaches the UI at most every 150 ms.
 - **adb server.** One `Adb` for the app; see [Which adb server](#which-adb-server) for the port. AxiHub never stops a server it did not start, and stops the one it started when it quits or moves to another port. A server of a different protocol version is left alone and shown as a conflict, with three ways out: give AxiHub its own port, close the other tool, or (after a confirmation) replace it.
 - **Devices.** A watcher looks at adb every 1.5 s: it makes sure the adb server is running (`ensure_server` says whether this call started it, which is what makes it the app's own), lists devices, fetches details (model, Android version, addresses) when the list changes or every 60 s, reads each new device's AxiHub identity file, takes whether it runs HarmonyOS and whether it has wireless debugging from the library's device details (HarmonyOS or Android before 11: "not supported", never shown as "off"), and matches it to a paired device (see [How devices are matched](#how-devices-are-matched)).
 - **Readiness** per paired Android device, with the reason and what to do: no tools; adb starting or in trouble; not connected (with the route to suggest: wireless debugging for an Android 11+ device that is not HarmonyOS or that has used it before, a cable for HarmonyOS or older Android, both when unknown, plus any connected device that is not recognised); not allowed yet (the USB prompt, or a lost wireless pairing); not answering; ready.
 - **Wireless debugging:** discovery (adb's own mDNS), pairing with the six-digit code (then connecting to the same device when its connect service shows up), connecting by address.
-- **Mirror sessions,** one per device, in scrcpy's own window titled with the device's name. Input mode (touch or mouse), sound and screen-off are remembered per device, and so is the window's position and size (measured every 2 s while open, used again only if enough of it is still on a screen). Switching the input mode restarts scrcpy in place (the library's overlap switch: about a second, no empty gap); a changed sound or screen-off option restarts the session in the same place (the library's `restart_with`; the old window stays until the new one is up unless the screen is turned off). The window shows AxiHub's icon, not scrcpy's: the session starts scrcpy with `SCRCPY_ICON_DIR` pointing at a folder holding AxiHub's icon as `scrcpy.png` and scrcpy's own `disconnected.png` (scrcpy 5.0.1 reads `SCRCPY_ICON_DIR`, a directory, not the older `SCRCPY_ICON_PATH`). A window closed by the user is not news (the view offers "Open again"); a device dropping or scrcpy failing is a toast.
-- **Clipboard worker.** Checked when a paired device becomes reachable over adb and every 30 s after. When it is not running and the device offers clipboard sync, the UI is told (a toast with Start) or, with Settings > Android devices > "Start automatic clipboard by itself" on (off by default), it is started at once. Start and Stop are also in the device's Clipboard section.
-- **Keeping wireless debugging on:** a connected device's Screen view shows whether the AxiHub app may switch wireless debugging back on and offers the one-time `WRITE_SECURE_SETTINGS` grant; on ColorOS the refusal comes back with the "Disable permission monitoring" instruction.
+- **Mirror sessions,** one per device, in scrcpy's own window titled with the device's name. Input mode (touch or mouse), sound and screen-off are remembered per device, and so is the window's position and size (measured every 2 s while open, used again only if enough of it is still on a screen). Switching the input mode restarts scrcpy in place (the library's overlap switch: about a second, no empty gap); a changed sound or screen-off option restarts the session in the same place (the library's `restart_with`; the old window stays until the new one is up unless the screen is turned off). The window shows AxiHub's icon, not scrcpy's: the session starts scrcpy with `SCRCPY_ICON_DIR` pointing at a folder holding AxiHub's icon as `scrcpy.png` and scrcpy's own `disconnected.png` (scrcpy 5.0.1 reads `SCRCPY_ICON_DIR`, a directory, not the older `SCRCPY_ICON_PATH`). A window closed by the user is not news; a device dropping or scrcpy failing is a toast. In the Tabletop interface the device page shows the live screen inside the app, and its pop-out is AxiHub's own window (see [Pop-out windows](#pop-out-windows)); the scrcpy viewer is offered only when the web view cannot decode video.
+- **Clipboard worker.** Checked when a paired device becomes reachable over adb and every 30 s after. When it is not running and the device offers clipboard sync, the UI is told (a toast with Start) or, with Settings › Screen view › "Start automatic clipboard by itself" on (off by default), it is started at once. Start and Stop are also in the clipboard card of the device's page.
+- **Keeping wireless debugging on:** a connected device's page (its connection facts) shows whether the AxiHub app may switch wireless debugging back on and offers the one-time `WRITE_SECURE_SETTINGS` grant; on ColorOS the refusal comes back with the "Disable permission monitoring" instruction.
 - **Quit** stops every mirror session (each window gets a polite close, then a kill after 2.5 s) and the adb server if AxiHub started it, alongside the core's own shutdown. scrcpy also runs in a job object, so even a crash of the app cannot leave it running. A crash can leave an adb server that AxiHub started (adb runs detached by design); the next start attaches to it.
 
 ### Which adb server
 
 **The default is the shared server on port 5037.** A USB device can be held by only one adb server at a time, and the tablet can only be used over USB: with a private server, any other Android tool the user starts (Android Studio, a terminal `adb`) would take the tablet away from AxiHub, or AxiHub would take it from them. Sharing 5037 means AxiHub and those tools see the same devices. The cost is that AxiHub shares that server's version: a server speaking the same adb protocol (1.0.41, used by every current adb) is used as it is; a different protocol is left running and reported, never replaced without the user's consent.
 
-**Settings > Android devices > Connection** switches to **Separate**, AxiHub's own server on port 5038, which isolates it from other tools. Wireless devices then work in both (the phone connected to both servers in testing), but a device on a cable can be used by only one of them, and the Screen view's cable help says so.
+**Settings › Screen view › Android connection** switches to **Separate**, AxiHub's own server on port 5038, which isolates it from other tools. Wireless devices then work in both (the phone connected to both servers in testing), but a device on a cable can be used by only one of them, and the device page's cable help says so.
 
 ### How devices are matched
 
@@ -255,31 +282,209 @@ An adb device is matched to a paired AxiHub device by, in order:
 | Sound and screen-off options, restarting a session to apply them | Mock only | Mock only |
 | Linux | Not built or run | Unverified |
 
-## Design
+## Live screens inside the app
 
-The full system is in [DESIGN.md](DESIGN.md). In short: the window is a front-desk key rack. The lacquered rail holds one slot per device, each with a lamp that is lit while the device is in, and the open slot joins the page. Pages are structured by type, dividers and space rather than cards. A device page holds up to five views (Overview, Screen for Android devices, Notifications, Files, Details) as text tabs under its head.
+The engine under the Tabletop interface: each Android device's live screen drawn by the web view itself, on the device's page and in its pop-out window, with touch and mouse control. The scrcpy viewer window (above) remains as the fallback for a web view that cannot decode video.
 
-Tokens live in `src/styles/tokens.css` as CSS custom properties, with light values on `:root` and dark values under `prefers-color-scheme: dark` (and `[data-theme="dark"]` to force it).
+```
+device ── adb ── scrcpy-server ──(video, control sockets)── axihub-devicetools::embed (Rust)
+                                                                 │  VideoItem stream, Control
+                                                     src-tauri/src/screen/live.rs
+                                                                 │  ws://127.0.0.1:<port>/live/<stream>?token=…
+                                                     src/screen-player (TypeScript, no framework)
+                                                                 │  WebCodecs VideoDecoder → <canvas>
+                                                     the new interface (any framework)
+```
 
-| Group | Tokens | Notes |
+- **Library** (`../devicetools`, `embed`): starts scrcpy's server without its viewer, hands out the encoded video and a typed control channel, both input modes, lifecycle and clean shutdown. See its README, "Embedded sessions".
+- **Shell** (`src-tauri/src/screen/live.rs`): one embedded session per device and profile, delivered over a local WebSocket to any number of players; input comes back on the same socket.
+- **Player** (`src/screen-player/`): decodes and draws one stream on one canvas, maps pointer, wheel and keyboard to the device in both modes, handles rotation and resizing, reports status and statistics. Independent of the React components; several run at once.
+- **Screen lab** (`screen-lab.html`, `src/screen-lab/`, debug builds): one or two live screens with every control and live statistics, the web view's decoding support, and the delivery benchmark.
+
+### Delivery path: what was measured and chosen
+
+Three ways to get binary frames from the Rust shell into the web view were considered; two were measured on this PC (WebView2 157, Windows 11, debug build) with the lab's benchmark: the shell sends N messages stamped with their send time, the page records arrival.
+
+| Messages | WebSocket: latency avg / p95 | IPC channel: latency avg / p95 | WebSocket throughput | IPC channel throughput |
+|---|---|---|---|---|
+| 1 KB, 600 as fast as possible | 1.4 / 1.8 ms | 4.1 / 7.1 ms | 79 MB/s | 5.7 MB/s |
+| 30 KB, 600 as fast as possible | 0.6 / 0.9 ms | 208 / 263 ms (queue builds) | 1132 MB/s | 128 MB/s |
+| 200 KB (key-frame sized), 100 as fast as possible | 1.2 / 1.7 ms | 72 / 105 ms | 948 MB/s | 171 MB/s |
+| 30 KB every 16 ms (a 60 fps stream) | 0.1 / 0.2 ms | 2.0 / 2.5 ms | | |
+| 8 KB every 16 ms (a preview stream) | 0.2 / 0.3 ms | 1.7 / 2.3 ms | | |
+
+- **Tauri IPC channel** (`tauri::ipc::Channel`): every raw message over 1 KB becomes a script evaluation in the page plus a fetch of the body through the IPC custom protocol (Tauri 2.12, `ipc/channel.rs`), which costs about 2 ms per message even when paced and backs up to hundreds of milliseconds in a burst (a key frame after a rotation, or two streams at once).
+- **Custom URI scheme**: Tauri 2 answers a request with one complete body; it cannot stream, so frames would need one request each (polling), with the same per-request cost as the channel's fetch. Not built.
+- **Local WebSocket** (chosen): binary frames go straight into the web view's network stack, latency stays under 2 ms in every case, and input travels back on the same socket without an IPC call per pointer move. WebView2 and WebKitGTK both implement WebSockets natively. The cost is a local port, guarded as described below.
+
+The CSP allows `ws://127.0.0.1:*` for this (`tauri.conf.json`).
+
+### What each web view engine supports
+
+| | WebView2 (Windows) | WebKitGTK (Linux) |
 |---|---|---|
-| Surfaces | `--ground`, `--ground-sunk`, `--surface`, `--line`, `--line-strong` | Cool, faintly teal neutrals |
-| Ink | `--ink`, `--ink-muted`, `--ink-faint`, `--ink-on-accent` | Body text at least 4.5:1 on ground |
-| Rail | `--rail`, `--rail-hover`, `--rail-line`, `--rail-ink`, `--rail-ink-muted` | The lacquer shell |
-| Accent | `--accent`, `--accent-hover`, `--accent-soft`, `--accent-ink` | Primary actions, switches on, links, the open view tab, progress |
-| Lamp | `--live`, `--live-halo`, `--live-on-rail`, `--lamp-off` | Online and connecting only |
-| Attention | `--brass`, `--brass-on-rail` | Keyboard focus, unseen changes |
-| Status | `--danger` (+ `-hover`, `-soft`), `--warn` | Errors, destructive actions (the confirming button takes `--ink-on-accent`), low battery |
-| Mock | `--mock-bg`, `--mock-ink`, `--mock-line` | Lilac, used only to mark simulated data |
-| Type | `--font-ui` (Hanken Grotesk), `--font-mono` (JetBrains Mono), `--text-xs` … `--text-2xl`, `--text-code`, `--text-mono` (0.78rem, every mono string) | Fonts are bundled, no network |
-| Space, shape, motion | `--space-1` … `--space-16`, `--radius-*`, `--dur-*`, `--ease-*` | 4px base; 120–260 ms ease-out |
-| Shadow | `--shadow-pop`, `--shadow-dialog`, `--shadow-chip` | Pop and dialog float over the window; the chip is the chosen segmented option. All three deepen in dark mode |
+| WebSocket (binary frames) | Yes (measured above) | Yes |
+| WebCodecs `VideoDecoder`, H.264 | **Yes, hardware**: `isConfigSupported` answers yes for `prefer-hardware` and for the AVC format with a description; every lab run decoded with `prefer-hardware` | WebCodecs since WebKitGTK 2.44 (March 2024), backed by GStreamer; H.264 needs a GStreamer H.264 decoder installed (gst-libav, or openh264/VA-API/V4L2 elements). Not run here |
+| Bitstream | Annex B or AVC | AVC with an avcC description is what WebKit's implementation follows from the spec; the player always converts to AVC, so one path serves both |
+| Canvas `drawImage(VideoFrame)` | Yes | Yes where WebCodecs is |
+| Pointer Lock (mouse mode) | Yes (`requestPointerLock` present) | Yes |
 
-Window sizes: full rail from 880 px wide, an icon rail from 600 px, and below that the rail becomes a top bar of icon tabs, each with its lamp (the page header names the open device). The minimum window is 380 × 520.
+**Fallback when WebCodecs is missing** (older WebKitGTK, or no GStreamer H.264 decoder): the player says so (`state: "error"`, "This web view cannot decode video (no WebCodecs)") rather than showing nothing. The options, in the order to try: (1) Media Source Extensions with fragmented MP4, muxed in the shell or the page (WebKitGTK's MSE also runs on GStreamer and adds roughly 100 to 300 ms of buffering, acceptable for thumbnails, poor for control); (2) a WebAssembly software H.264 decoder in a worker (CPU cost grows with resolution: fine for 480 px previews, heavy at 1920 px); (3) decoding in the Rust shell (GStreamer or openh264) and sending JPEG or raw frames, previews only. None is built; the probe in `probeDecodeSupport()` tells the UI which case it is in.
 
-Keyboard: arrow keys move between device tabs (Home and End jump) and between a device page's views, Ctrl+1…9 opens a device tab (1 is this device), Ctrl+, opens settings, Ctrl+Shift+D opens the platform checks (debug builds), Escape declines an incoming pairing request or files waiting for an answer, stops this computer ringing, or closes a menu.
+### Using it from the interface
 
-Screenshots in `docs/screenshots/` are all of the mock-data UI (synthetic devices, names and notifications). Phase 3, the Screen view's states: `screen-tools-light` (first use), `screen-downloading-light`, `screen-download-failed-dark`, `screen-wireless-off-dark`, `screen-cable-light` (HarmonyOS, with the "nothing shows up" help open), `screen-allow-dark` (waiting for "Allow USB debugging?"), `screen-unknown-light` (a connected device AxiHub cannot identify), `screen-ready-light`/`-dark`, `screen-open-light`/`-dark`, `screen-closed-dark`, `screen-conflict-light`, `screen-grant-refused-light` (the ColorOS instruction), `clipboard-auto-light` (automatic clipboard in the Clipboard section), `settings-android-dark`, and at 380 px `narrow-screen-open-light`, `narrow-screen-cable-dark`. Phase 2: `device-light`/`-dark` (Overview), `notifications-light`/`-dark`, `reply-light`, `history-search-light`, `history-offline-light`, `device-offline-dark`, `files-light`/`-dark`, `drop-veil-light`, `drop-on-tab-dark`, `details-light`, `settings-light`/`-dark`, `send-link-dark`, `incoming-files-light`, `incoming-ring-dark`, `link-toast-light`, `not-available-light` (what a phase 1 peer shows), and at narrow widths `narrow-overview-light`, `narrow-notifications-dark`, `narrow-files-light` (380 px) and `compact-files-dark` (760 px). Captures of the real-mode app were removed from the published tree because they showed real device names and data; the UI is due for a redesign and will get new ones.
+```ts
+import { ScreenPlayer, startLiveScreen, stopLiveScreen, onLiveScreensChanged, probeDecodeSupport } from "../screen-player";
+
+// 1. Start (or join) the stream of a paired device. Profile "full" (1920 px, 60 fps, 8 Mbit/s, wakes the
+//    screen) for the device page, "preview" (480 px, 15 fps, 0.8 Mbit/s, never wakes the device) for tiles.
+const { url, stream } = await startLiveScreen(deviceId, "preview", { input_mode: "touch" });
+
+// 2. One player per canvas. The canvas's CSS size decides the drawing size; the player follows it.
+const player = new ScreenPlayer({
+  canvas,                       // HTMLCanvasElement, sized by CSS
+  url,
+  interactive: false,           // tiles: no input; the device page: true (default)
+  fit: "contain",               // or "cover"
+  pixelRatio: 1,                // tiles may draw at 1x; default devicePixelRatio
+  onStatus: (s) => {},          // state: connecting | waiting | playing | reconnecting | ended | error; message;
+                                // width/height of the video; inputMode; screenOn; deviceName; pointerLocked;
+                                // deviceAwake (false: the device's screen is off and no frames come: show "screen off")
+  onStats: (s) => {},           // once a second: fps received/decoded/drawn, kbps, decodeMs, shellToPageMs,
+                                // pcLatencyMs, arrivalJitterMs, rttMs, dropped, keyFrames, codec, acceleration
+  onFrame: (f) => {},           // optional, after each drawn frame (timestamps)
+});
+player.start();
+
+// Sound: start the stream with { audio: true } and create the player with { audio: true };
+// player.enableAudio() resumes the audio context (call it from a click where a gesture is needed).
+
+// 3. Controls (all fire-and-forget except the clipboard).
+player.setInputMode("mouse");   // "touch" | "mouse"; instant, nothing restarts
+player.action("back");          // back home app_switch power volume_up volume_down menu rotate notifications settings collapse key_frame
+player.setScreenPower(false);   // the device's own display off while it keeps streaming
+player.text("hello");
+await player.setClipboard("text"); const clip = await player.getClipboard();
+
+// 4. Done with this view. The stream stops by itself 20 s after its last viewer leaves, or now:
+player.destroy();
+await stopLiveScreen(stream.stream_id);
+
+// Every stream's state, after each change (also screen_live_list):
+const unlisten = await onLiveScreensChanged((streams) => {});
+```
+
+- **Several players.** Each canvas gets its own player; the home screen can run one per reachable device. Two players on the same device and profile share one stream (one device server); different profiles run two device servers side by side.
+- **Input, touch mode** (the canvas takes focus on click): the left button or a finger is a touch (several fingers on a touch screen are several pointers, with pressure), drags that leave the picture continue along its edge, the wheel scrolls at the pointer, right click is Back and middle click is Home (as in scrcpy). Printable keys are typed as text so the computer's keyboard layout is respected; Enter, Backspace, arrows, function keys and anything with Ctrl, Alt or Meta are sent as Android key events with their meta state.
+- **Input, mouse mode**: the device gets a HID mouse and keyboard. The first click captures the pointer (Pointer Lock; Escape releases it, and `status.pointerLocked` says when it is captured so the UI can show "Esc to release"); motion, five buttons and the wheel go to the device's mouse, every key goes to its keyboard by physical position. Leaving the window, losing the capture or switching modes releases anything held.
+- **Rotation**: the video size changes in the stream; the player reconfigures its decoder, keeps the aspect ratio in the canvas, and maps input with the new size. Positions are always sent with the size of the frame on screen, which is what the device server checks.
+- **Errors**: a stream that cannot start rejects `startLiveScreen` with `{ kind, message }` (for example `not_connected`, `device_not_ready`, `no_tools`); one that ends later sends `state: "ended"` with the reason (stopped, device disconnected, the device's server stopped, connection lost). A dropped socket is retried three times.
+
+### The shell side
+
+Commands (snake_case arguments; failures reject with `{ kind, message }`):
+
+| Command | What it does |
+|---|---|
+| `screen_live_start(device_id, profile, options?)` → `{ url, stream }` | Starts the stream for a paired device (`adb:<serial>` too in debug builds) in `full` or `preview`, or returns the running one. `options`: `input_mode`, `turn_screen_off`, `max_size`, `max_fps`, `video_bit_rate`, `power_on`, `power_off_on_close` (turn the screen off again when the stream stops), `audio` (forward the device's sound; one capture of a device's sound at a time, so a pop-out window with sound competes for it) |
+| `screen_live_stop(stream_id)` | Stops it; its viewers get `ended` |
+| `screen_live_list()` → `LiveView[]` | Every stream: id, device, profile, phase, size, input mode, screen on, `device_awake`, viewers, audio codec, end reason, time to first frame |
+| event `screen_live_changed` | The whole list after every change |
+
+- **Security**: the WebSocket listens on 127.0.0.1 only, on a port the OS picks, and accepts a connection only with this run's random 128-bit token in the URL (compared in constant time) and the app's own Origin (`http://tauri.localhost`, `tauri://localhost`, and the Vite dev server in debug builds). The token reaches the page only through `screen_live_start`.
+- **Viewers**: each viewer joins with a `hello` message, the stream's current size and configuration, and a freshly requested key frame, so a late viewer shows a picture within a frame or two. A viewer that falls behind (90 queued frames) skips to the next key frame on its own; others are not affected.
+- **Lifetime**: a stream nobody has watched for 20 s stops; Quit stops every stream alongside the viewer sessions; an ended stream stays listed for a minute with its reason.
+- **Wire format** (documented in `live.rs` and `src/screen-player/wire.ts`): binary frames with a 32-byte header (kind, sequence, PTS, when the shell read the packet, when it queued it) followed by the payload (Annex B video; kinds 5 and 6 carry the audio configuration and audio packets); JSON text frames for status and input. Every viewer is sent the stream's status when a viewer joins or leaves.
+- **Sound** (`src/screen-player/audio.ts`): Opus through WebCodecs' `AudioDecoder` (raw PCM also handled), scheduled through Web Audio 60 ms ahead; when the backlog passes 250 ms it is dropped so sound never drifts from the picture. Statistics in `stats.audio`.
+
+### Screen lab (debug builds)
+
+Open it from the Platform checks page (Ctrl+Shift+D, "Open the screen lab"), or start a debug build with `AXIHUB_OPEN_SCREEN_LAB=1`. Each of the two slots picks an adb device and a profile, and has Touch/Mouse, Back, Home, Apps, volume, Rotate, Power, screen off/on, key frame and clipboard buttons, the live picture, and statistics: resolution, codec and acceleration, time to first frame, frames per second received/decoded/drawn, bit rate, decode time, shell-to-page and on-this-PC latency, arrival jitter, round trip, dropped frames.
+
+With `AXIHUB_SCREEN_LAB_AUTO` set to a JSON plan the lab runs it and writes a report to `<AXIHUB_DATA_DIR or %TEMP%>\screen-lab-report.json` (`dev_lab_report`), including CPU use of the app and its web view processes over the measurement window (`dev_cpu_times`):
+
+```json
+{ "slots": [ { "device": "adb:<serial>", "profile": "full" }, { "device": "adb:<serial>", "profile": "preview" } ],
+  "warmup_s": 3, "measure_s": 10, "volume_test": true, "swipe_test": false, "mouse_test": false,
+  "rotate_test": false, "screen_off_test": false, "bench": true }
+```
+
+`volume_test` (volume down, then up), `swipe_test` (a short drag in the lower middle, too short to unlock), `mouse_test` (mouse mode, a small pointer move and back, touch mode again), `rotate_test` and `screen_off_test` (off for 2 s, then on) are timed from the input to the next frame drawn. In debug builds a slot's `options.debug_adb_port` points the stream at another adb server, which is how the lab runs against `axihub-fake-device` (see the library's README) without a phone.
+
+### Measurements
+
+Against the fake device streaming real H.264 (ffmpeg `testsrc2`, 1080 x 2400 at 30 fps, High profile, 6 Mbit/s; and 216 x 480 at 15 fps Baseline as the preview stream), both at once, debug build, WebView2 157, 16-core PC:
+
+| | Full (1080 x 2400, 30 fps) | Preview (216 x 480, 15 fps) |
+|---|---|---|
+| Time to first frame drawn, from `startLiveScreen` | 125 ms | 64 ms |
+| Frames received / decoded / drawn per second | 30 / 30 / 30 | 15 / 15 / 15 |
+| Decode time (decode call to output), avg / worst p95 | 0.4 / 0.8 ms | 0.4 / 1.2 ms |
+| Shell to page | 0.4 ms | 0.3 ms |
+| On this PC (socket read to drawn), avg / worst p95 | 3.1 / 7.9 ms | 2.6 / 8.8 ms |
+| Dropped frames over 10 s | 0 | 0 |
+| Rotation: request to first frame in the new size | 35 ms | |
+| CPU over 10 s, both streams | app 0.9 % of one core, web view processes 16.5 % of one core (1.1 % of the machine); idle web view 5.7 % | |
+
+The fake device does no capture or encoding, so its times to first frame are not device numbers.
+
+**On the real devices** (2026-11-14, debug build with the lab's automatic plans, both devices locked; each run started the device's screen and turned it off again at the end, as it had been asleep):
+
+| | Phone, full | Phone, preview | Tablet, full | Tablet, preview |
+|---|---|---|---|---|
+| Connection | wireless debugging | wireless debugging | USB | USB |
+| First frame drawn, from `startLiveScreen` | 1.4 to 3.4 s (2 to 3 s of it is waking from doze) | 1.1 s | 1.0 to 1.1 s | 1.1 s |
+| Video | 872 x 1920, H.264 High (`avc1.64002a`) | 218 x 480 (`avc1.64001e`) | 1920 x 1260 landscape (`avc1.42c032`) | 480 x 314 (`avc1.42c029`) |
+| Frames per second (decoded = drawn) | 19 on the lock screen, 50 to 66 while it animates | 5 (the lock screen changed little) | 54 to 59 | 15 (the profile's cap) |
+| Bit rate | 3.3 Mbit/s | 0.2 Mbit/s | 2.8 Mbit/s | 0.05 Mbit/s |
+| Decode time avg / worst p95 | 0.4 / 0.9 ms (hardware) | 0.1 / 0.6 ms | 0.4 / 0.6 ms (hardware) | 0.4 / 0.9 ms |
+| On this PC, socket read to drawn, avg / worst p95 | 2.3 / 8.6 ms | 0.9 / 6.6 ms | 2.0 / 6.4 ms | 1.6 / 8.9 ms |
+| Arrival jitter against the device clock | 22 ms | 8 ms | 29 ms | 2 ms |
+| Dropped frames | 0 | 0 | 0 | 0 |
+
+| CPU over 10 s (16-core PC) | App process | Web view processes | Of the whole machine |
+|---|---|---|---|
+| Phone full (19 fps) + tablet preview | 1.6 % of one core | 11.4 % of one core | 0.8 % |
+| Tablet full (59 fps, 1920 x 1260) + phone preview | 2.0 % of one core | 38.2 % of one core | 2.5 % |
+
+- **End-to-end latency, estimated.** The part on this PC is measured above: about 2 ms on average from the shell reading a packet off the device's socket to the picture being drawn (decode 0.4 ms, shell to page 0.3 ms, the rest waiting for the next animation frame), up to 9 ms at p95. The device's part (rendering, capture, encoding, the USB or Wi-Fi link) could not be isolated: it needs a screen that stays still between inputs, and both devices kept animating (the tablet's lock screen runs at 60 fps). On the phone's lock screen the frame after a volume key arrived 13 to 80 ms after the key was sent, an upper bound for input to picture before the PC's 2 ms. Over Wi-Fi the arrival jitter is 20 to 30 ms.
+- **Two devices at once**: every run above streamed both devices together.
+- **Beside pop-out windows**: with both devices' live screens playing, both devices were also opened in scrcpy's own viewer window (`screen_start`, what the pop-out uses; windows up in 40 to 90 ms). Both windows stayed open and running, and the live screens kept playing: the tablet's at 54 fps, the phone's at 50 to 60 fps until the phone dozed. So one device can be live in the app and popped out at the same time, and two devices can be popped out side by side.
+- **A second viewer** joining the tablet's running stream (which restarts the device's capture) had a picture 182 ms later; neither viewer had decode errors or drops, and HarmonyOS logged no capture error.
+- **A sleeping device**: frames stop when a device's screen goes off (the phone dozes about 17 s after being woken on its lock screen). The stream then reports `device_awake: false` within a few seconds (seen on the phone), and true again with the next frame; the player's `status.deviceAwake` follows it. A preview of a sleeping device (the preview profile does not wake it) gets no frames at all and should show "screen off" rather than wait.
+- **Sound** from both devices reached the page: every Opus packet decoded (phone 738, tablet 1,312 in about 12 s), no decoder errors, the audio context running. The buffer held about 40 ms from the tablet (USB) and about 240 ms from the phone (Wi-Fi delivers in bursts). Nothing was playing on the locked devices, so only silence and volume-key clicks were carried; whether they were audible on the PC was not checked by ear.
+- **Clean shutdown**: after every run, neither device had a scrcpy process, server file, `adb forward` or `adb reverse` left.
+
+## The interface (Tabletop)
+
+The design is **Tabletop**, specified in `../design/tabletop/` (DESIGN.md, `spec/desktop-more.md`, the prototype `index.html` and its screenshots; the folder is kept out of the public repository). [DESIGN.md](DESIGN.md) here points to it and lists where the implementation lives and where it differs.
+
+- **The desk** (home): every device is drawn as itself, from a model spec measured in millimetres (`src/tabletop/models.ts`: OnePlus Ace 3, MatePad 11.5 S, ThinkPad X1 Carbon, a desktop tower with its monitor, and a generic phone, tablet, laptop and desktop for anything else). Size grows with the square root of real size (`pxPerMm = k / sqrt(diagonal)`), so a phone stays a phone next to a monitor. Which drawing a device gets comes from the model its adb facts report (the core has no model field); its face shows real data: the clock, battery, unread notifications as app tiles, the last copy if it came from that device, a file arriving, ringing, its screen in its own window, or a problem. Asleep devices rest on the wall shelf, smaller. A device's notifications lie in front of it as slips (full, compact or a chip, by the room there is). The footprint at the end adds a device. Below 640 px the desk becomes shelves.
+- **Sending:** files dragged from the computer onto the window are reported by the shell with their real paths; the device under the pointer lifts, its name tag says what will happen, and on release the files fly into it and its face shows them arriving. The keyboard way: focus a device and press Ctrl+V to send the clipboard, or use its Send button (a file picker). Devices that cannot receive say why.
+- **A device's page:** opening a device picks it up off the desk and puts it on the stage (a FLIP flight; going back puts it down in its place). Its live screen starts when the flight lands, with the remote beside it: Touch or Mouse, Back, Home, Recents, volume, Sound on this PC, Keep the screen dark, Own window, Stop. Every state has its own look and words: starting (the face wakes), playing, the device's screen off, the connection lost (retried at 4, 8 and 16 s, with Try now), could not get it back, wireless debugging off, the cable unplugged, "Allow USB debugging?", screen tools not downloaded, another Android tool in the way, a web view that cannot decode (the scrcpy viewer is offered instead), and computers, which have no screen to show. Pointer and keyboard go to the device while it has focus; Escape gives them back (in mouse mode the first Escape releases the captured pointer). Leaving the page stops the session, unless the screen is in its own window. Below the stage, the sheet: actions (send files, send a link, ring), notifications with inline reply and history, the clipboard, files and transfers, and the device's settings.
+- **Everything else:** adding a device (nearby, a code, a QR code or a pasted code), incoming prompts (a pairing request, files when asking first is on, links, being rung), notification history with search and app filters, transfers, the activity log (kept for a week in the web view's storage), this PC, Settings (including Ask before saving files, which is `auto_accept` inverted, and the Android connection), the apps' notification modes (read-only), the first run, and the problem states (every one of them on one page in mock mode).
+- **Motion** (`src/motion/spring.ts`): springs only, interruptible (a new target starts from the current position and velocity; going back mid-flight flies the device back from where it is). The live screen starts when the pick-up flight lands, so the flight moves a drawing, not a playing video; putting it down flies the desk's drawing back to its place with its face. Reduced motion (the system setting, or Settings › Appearance) swaps movement for short fades.
+- **Accessibility:** every action has a keyboard path (drag and drop included), focus is always visible, every control has a label, dialogs trap focus and give it back.
+- **Fonts:** Bricolage Grotesque (variable, SIL OFL 1.1), bundled in `src/assets/fonts/`; no network.
+- **Window sizes:** the device page puts the remote beside the device from 1100 px and below it under that; the desk becomes shelves below 640 px. The smallest window is 380 × 520.
+- **Keyboard:** Ctrl+, opens Settings, Ctrl+Shift+D the platform checks (debug builds), Escape goes back a page (a menu, a dialog, a text field or the live screen takes it first).
+
+### Pop-out windows
+
+A device's screen can move into its own window (Own window on the remote). **The window is AxiHub's own** (a second Tauri web view window, `popout.html`, opened by `src-tauri/src/popout.rs`), not scrcpy's viewer:
+
+- It joins the stream that is already running (the main window stops decoding it first), so the picture does not restart and the device is captured once.
+- It has the same remote, input modes and look as the page, a title bar drawn by AxiHub (drag it, Keep on top, Back into AxiHub, Close), and it keeps the device's aspect when resized; each device's window remembers its place (tauri-plugin-window-state). A new one opens beside the last.
+- The desk and the device's page show that a screen is in its own window ("Bring forward"); Back into AxiHub hands the stream back to the page, and Close stops it (the page then offers the screen again rather than restarting it by itself). Two or more can be open at once.
+- scrcpy's viewer was the other option: it is a separate program with its own look, input handling and window rules, and it starts a second capture of the device. It stays only as the fallback for a web view without WebCodecs.
+
+In a browser (mock mode) pop-outs are drawn as windows inside the page.
+
+Verified with the test copy of the app (debug build, scratch data folder) against `axihub-fake-device` (a fake phone and a fake tablet streaming H.264): both popped out side by side (each window placed beside the last, inside the screen's work area), both playing; the desk and the page showing them as in their own windows; Back into AxiHub resuming on the page; Close stopping the stream; leaving a page stopping its stream. On the real phone (wireless debugging, test copy addressing it through the developer panel): its live screen played on its page, the page showed "Its screen is off" when it dozed, the pointer mode switched, its screen went into its own window and played there, and closing the window stopped the stream with nothing left on the phone. The tablet was in use throughout and was not touched, so two real devices popped out side by side were not run (the fakes stand in for that).
+
+### Screenshots
+
+`docs/screenshots/` holds the mock-data UI only (synthetic devices, names and notifications), named `<screen>-<width>-<theme>.png` with widths `wide` (1280 × 800), `mid` (760 × 820) and `narrow` (390 × 844). Captures of the real-mode app are never published.
 
 ## Tests
 
@@ -290,6 +495,12 @@ Screenshots in `docs/screenshots/` are all of the mock-data UI (synthetic device
 - `src/state/store.test.ts`: the event-fed store, including phase 2 loading only when this device's hub implements it, start-up surviving a failed phase 2 load, active notifications and unseen marks, transfers (and clearing finished ones), links, ring state from `ring_state_changed` and history reloads.
 - `src/api/mock/MockScreen.test.ts`: the Android screen mock: first use and the download with progress (and a failed one), pairing with a code, a session opening, switching input mode and its window being closed, a device dropping mid-session, restarting for a changed option, saying which device an unrecognised one is, waiting for Allow, the worker (started on the phone, too old on the tablet), the ColorOS grant refusal then success, an adb conflict cleared by a separate port.
 - `src/lib/screenLogic.test.ts`: the Screen view's logic: which devices have the view and where it sits, the state shown for every readiness (tools, adb in the way, connect by route, not allowed, not answering, ready, open), how a session ended, the download line, HarmonyOS wording, automatic clipboard in every case, the wireless-debugging grant, pairing codes and addresses.
-- `src/lib/viewLogic.test.ts` and `src/lib/phase2Logic.test.ts`: formatting, tab order, state summaries, feature availability from capabilities (core, peer, roles, switched off), device views, drop decisions, day labels and grouping, merging pages and live changes, filters, transfer status and speed, links, routes, logs, errors.
+- `src/screen-player/h264.test.ts`: Annex B splitting (3- and 4-byte start codes), emulation prevention, SPS parsing (profile, level, cropped size; High and Baseline; checked against SPSs written bit by bit by the test), the codec string, the avcC description, and converting key frames (parameter sets and delimiters separated) to the AVC format.
+- `src/screen-player/decoder.test.ts` (against a stand-in `VideoDecoder`, since Node has no WebCodecs): waiting for a key frame, configuring from the configuration packet with an avcC description and hardware preferred, frames sent in AVC format, reconfiguring only when the parameters change (rotation), dropping frames and asking for a key frame when the decoder is behind, recovering from a decoder error at the next key frame without insisting on hardware, parameter sets sent inside a key frame, and the Annex B mode.
+- `src/screen-player/audio.test.ts`: the sound buffer's scheduling (back to back, restart after running dry, dropping a backlog).
+- `src/screen-player/mapping.test.ts`: fitting the picture into the canvas, pointer positions to video pixels in both orientations and outside the picture, wheel deltas to scroll notches with Android's signs, keys to Android key codes and HID usages, meta state, which keys are typed as text (AltGr included), and the shell's binary frame layout.
+- `src/lib/viewLogic.test.ts` and `src/lib/phase2Logic.test.ts`: formatting, tab order, state summaries, feature availability from capabilities (core, peer, roles, switched off), device views, drop decisions, day labels and grouping, merging pages and live changes, filters, transfer status and speed, links, routes (resolving a page whose device is gone, where Back leads, which pages share a transition key), logs, errors.
+- `src/tabletop/tabletop.test.ts`: the drawings (model names devices report mapped to drawings, generic fallbacks never of another kind, the square-root scale, the glass inside the frame, fitting a box, shadows), face density from the glass size, the desk layout (shelves below 640 px, asleep devices on the smaller shelf, everything inside the window, the footprint last, the phone height cap, staggered placards, slip columns), desk devices from the contract and adb facts (model, system, battery, network), last-seen wording, the last copy, app tiles.
+- `src/live/liveStore.test.ts`: live sessions: off, starting, on and the wake; one stream for two opens; a loss retried at 4, 8 and 16 s, then given up, and Try again; failures that waiting cannot fix; stopping on close; pointer mode, keeping the screen dark and the buttons reaching the player; restarting the stream for sound; handing the stream to a pop-out window without stopping it and following the window closing (docked or held).
 
-`cargo test` in `src-tauri` runs the shell's tests: the Screen feature's logic (the core's addresses as known devices, matching by file, memory, manual choice and address, learning and moving a serial on a file match, routes, readiness in order, facts, window placements that are off-screen) and its settings file; clipboard classification of private and own content, DIB to and from RGBA and PNG (24 and 32 bit, bottom-up and top-down, bit fields, alpha), toast XML (escaping, the reply box, the button limit) and reading back activations, presentation IDs, link filtering, the ring sound's format and that the bundled file matches its generator, the receive folder, and the base64 encoder behind notification icons.
+`cargo test` in `src-tauri` runs the shell's tests: pop-out windows (window labels from device ids, the page's query encoding, placement beside the last window and inside the work area), live screens (the binary frame layout, URL-safe stream ids, allowed origins, the token comparison, parsing every input message, the benchmark's parameters), the Screen feature's logic (the core's addresses as known devices, matching by file, memory, manual choice and address, learning and moving a serial on a file match, routes, readiness in order, facts, window placements that are off-screen) and its settings file; clipboard classification of private and own content, DIB to and from RGBA and PNG (24 and 32 bit, bottom-up and top-down, bit fields, alpha), toast XML (escaping, the reply box, the button limit) and reading back activations, presentation IDs, link filtering, the ring sound's format and that the bundled file matches its generator, the receive folder, and the base64 encoder behind notification icons.

@@ -24,7 +24,7 @@ const cap = (id: string): Capability => ({ id, roles: BOTH, version: 1 });
 const ALL = [cap("status"), cap("clipboard"), cap("notifications"), cap("files"), cap("link"), cap("ring")];
 
 function self(): SelfInfo {
-  return { id: "me", name: "PC", device_type: "desktop", platform: "windows", app_version: "0.1.0", status: null, capabilities: [cap("status"), cap("clipboard"), { id: "notifications", roles: ["sink"], version: 1 }, cap("files"), cap("link"), cap("ring")] };
+  return { id: "me", name: "PC", device_type: "desktop", platform: "windows", app_version: "0.1.0", status: null, capabilities: [cap("status"), cap("clipboard"), { id: "notifications", roles: ["sink"], version: 1 }, cap("files"), cap("link"), cap("ring")], model: null };
 }
 
 function device(over: Partial<PairedDevice> = {}): PairedDevice {
@@ -42,6 +42,7 @@ function device(over: Partial<PairedDevice> = {}): PairedDevice {
     capabilities: ALL,
     disabled_capabilities: [],
     addresses: [],
+    model: null,
     ...over,
   };
 }

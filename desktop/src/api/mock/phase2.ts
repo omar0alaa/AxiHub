@@ -157,7 +157,7 @@ function itemsFor(path: string): TransferItem[] {
 
 export class MockPhase2 {
   private clipboardSettings: ClipboardSettings = { auto_send: true, auto_apply: true, max_image_bytes: 10 * MB };
-  private notificationSettings: NotificationSettings = { show_from_others: true, history_days: 30, silent_devices: [] };
+  private notificationSettings: NotificationSettings = { show_from_others: true, history_days: 30, silent_devices: [], allow_remote_app_modes: true };
   private fileSettings: FileSettings;
   private lastClipboard: ClipboardContent | null = null;
 
@@ -279,6 +279,13 @@ export class MockPhase2 {
     this.notifications.set(source, items.filter((i) => i.time <= now));
   }
 
+  /** A transfer made elsewhere (phase 3: a copy from a device's files), kept in the list as it changes. */
+  upsertTransfer(t: Transfer): void {
+    const r = this.transfers.get(t.id);
+    if (r) r.transfer = structuredClone(t);
+    else this.transfers.set(t.id, { transfer: structuredClone(t), timer: null, failAt: null });
+  }
+
   private seedTransfers(phone: DeviceId, tablet: DeviceId, laptop: DeviceId, now: number): void {
     const add = (t: Omit<Transfer, "id">) => {
       this.transferCounter += 1;
@@ -296,6 +303,7 @@ export class MockPhase2 {
       error: null,
       saved_paths: [this.savePath("IMG_20261112_184512.jpg")],
       started_at: now - 3 * HOUR,
+      origin: "send",
     });
     const report = itemsFor("Quarterly report.pdf");
     add({
@@ -305,9 +313,10 @@ export class MockPhase2 {
       bytes_total: report[0]!.size,
       bytes_done: Math.round(report[0]!.size * 0.38),
       state: "failed",
-      error: "lost the connection to MatePad 11.5 S",
+      error: "lost the connection to MatePad tablet",
       saved_paths: [],
       started_at: now - 2 * HOUR - 25 * MINUTE,
+      origin: "send",
     });
     const folder = itemsFor("holiday-photos");
     const total = folder.reduce((s, i) => s + i.size, 0);
@@ -321,6 +330,7 @@ export class MockPhase2 {
       error: null,
       saved_paths: [],
       started_at: now - 26 * HOUR,
+      origin: "send",
     });
   }
 
@@ -769,6 +779,7 @@ export class MockPhase2 {
       error: null,
       saved_paths: [],
       started_at: Date.now(),
+      origin: "send",
     };
     const record: TransferRecord = { transfer, timer: null, failAt: null };
     this.transfers.set(transfer.id, record);

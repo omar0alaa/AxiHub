@@ -49,6 +49,8 @@ pub struct Presented {
     pub actions: Vec<PresentedAction>,
     /// A PNG of the app's icon, when the core has it.
     pub icon_path: Option<PathBuf>,
+    /// Offer a Dismiss button (synced notifications); a text from the phone has none.
+    pub dismiss: bool,
 }
 
 /// What the user did with a presented notification.

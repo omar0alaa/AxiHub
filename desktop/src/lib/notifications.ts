@@ -1,5 +1,5 @@
 /** View logic for synced notifications: grouping by day, merging pages and live changes, filters. */
-import type { NotificationAction, NotificationItem } from "../api/contract";
+import type { NotificationAction, NotificationItem, PhoneApps } from "../api/contract";
 import { formatDate } from "./format";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -118,4 +118,20 @@ export function appMonogram(name: string): string {
   if (words.length === 0) return "?";
   if (words.length === 1) return words[0]!.slice(0, 2);
   return (words[0]![0]! + words[1]![0]!).toUpperCase();
+}
+
+/**
+ * A phone's current notifications without the ones Messages and Calls already show: its messaging app's while
+ * Messages covers the phone, its dialler's while Calls does. An app the phone has not named (null) hides nothing.
+ * Only the current lists and counts use this; the notification history keeps everything.
+ */
+export function withoutPaperApps(
+  items: readonly NotificationItem[],
+  apps: PhoneApps | undefined,
+  covers: { messages: boolean; calls: boolean },
+): readonly NotificationItem[] {
+  const hidden = new Set<string>();
+  if (covers.messages && apps?.messaging_app_id) hidden.add(apps.messaging_app_id);
+  if (covers.calls && apps?.dialer_app_id) hidden.add(apps.dialer_app_id);
+  return hidden.size ? items.filter((n) => !hidden.has(n.app_id)) : items;
 }

@@ -1,129 +1,92 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-
 /**
- * A dropdown menu with keyboard support: arrows move, Home/End jump, Escape
- * closes and returns focus to the button. Positioned fixed so no scroll
- * container can clip it.
+ * Menus (DESIGN.md 8): paper, 12 px radius, --pop, 6 px padding, items 9 x 12 px, optional group headings.
+ * Opens from its trigger's corner (scale .96, snappy). Arrow keys move, Escape closes and returns focus.
  */
-export type MenuPosition = { top: number; left?: number; right?: number };
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { springEl } from "../motion/spring";
 
-export function useMenu(align: "start" | "end" = "end") {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<MenuPosition | null>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const close = useCallback((refocus = true) => {
-    setOpen(false);
-    if (refocus) buttonRef.current?.focus();
-  }, []);
-  const toggle = useCallback(() => {
-    const el = buttonRef.current;
-    if (el) {
-      const r = el.getBoundingClientRect();
-      const top = r.bottom + 6;
-      setPos(align === "end" ? { top, right: Math.max(8, window.innerWidth - r.right) } : { top, left: Math.max(8, r.left) });
-    }
-    setOpen((o) => !o);
-  }, [align]);
-  return { open, pos, toggle, buttonRef, close };
+export interface MenuItem {
+  label: string;
+  hint?: string;
+  group?: string;
+  disabled?: boolean;
+  run: () => void;
 }
 
-export function Menu({
-  open,
-  pos,
-  anchor,
-  onClose,
-  label,
-  children,
-}: {
-  open: boolean;
-  pos: MenuPosition | null;
-  anchor: RefObject<HTMLElement | null>;
-  onClose: (refocus?: boolean) => void;
-  label: string;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
+export function useMenu() {
+  const [state, setState] = useState<{ anchor: HTMLElement; items: MenuItem[] } | null>(null);
+  const open = (anchor: HTMLElement, items: MenuItem[]) => setState({ anchor, items });
+  const node = state ? <MenuView anchor={state.anchor} items={state.items} onClose={() => setState(null)} /> : null;
+  return { open, node, isOpen: !!state };
+}
 
+function MenuView({ anchor, items, onClose }: { anchor: HTMLElement; items: MenuItem[]; onClose: () => void }) {
+  const el = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const m = el.current;
+    if (!m) return;
+    const r = anchor.getBoundingClientRect();
+    m.style.maxHeight = `${window.innerHeight - 24}px`;
+    m.style.top = `${Math.max(8, Math.min(r.bottom + 6, window.innerHeight - m.offsetHeight - 8))}px`;
+    m.style.left = `${Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8))}px`;
+    void springEl(m, { scale: 0.96, opacity: 0, y: -4 }, { preset: "snappy" }).to({ scale: 1, opacity: 1, y: 0 });
+    m.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+  }, [anchor]);
   useEffect(() => {
-    if (!open) return;
-    const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
-    items()[0]?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !anchor.current?.contains(e.target as Node)) onClose(false);
+    const away = (e: PointerEvent) => {
+      if (el.current && !el.current.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose();
     };
-    const onKey = (e: KeyboardEvent) => {
-      const list = items();
-      const i = list.indexOf(document.activeElement as HTMLElement);
+    const key = (e: KeyboardEvent) => {
+      const m = el.current;
+      if (!m) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose(true);
-      } else if (e.key === "ArrowDown") {
+        e.stopPropagation();
+        onClose();
+        anchor.focus();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        list[(i + 1) % list.length]?.focus();
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        list[(i - 1 + list.length) % list.length]?.focus();
-      } else if (e.key === "Home") {
-        e.preventDefault();
-        list[0]?.focus();
-      } else if (e.key === "End") {
-        e.preventDefault();
-        list[list.length - 1]?.focus();
-      } else if (e.key === "Tab") {
-        onClose(false);
-      }
+        const b = [...m.querySelectorAll<HTMLButtonElement>("button:not([disabled])")];
+        const i = b.indexOf(document.activeElement as HTMLButtonElement);
+        b[(i + (e.key === "ArrowDown" ? 1 : -1) + b.length) % b.length]?.focus();
+      } else if (e.key === "Tab") onClose();
     };
-    const onResize = () => onClose(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("resize", onResize);
+    const t = window.setTimeout(() => document.addEventListener("pointerdown", away), 0);
+    document.addEventListener("keydown", key, true);
     return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", onResize);
+      window.clearTimeout(t);
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", key, true);
     };
-  }, [open, onClose, anchor]);
-
-  if (!open) return null;
-  return (
-    <div ref={ref} className="menu" role="menu" aria-label={label} style={pos ?? { visibility: "hidden", top: 0 }}>
-      {children}
-    </div>
-  );
-}
-
-export function MenuGroup({ label, children }: { label?: string; children: ReactNode }) {
-  return (
-    <div className="menu__group" role="group" aria-label={label}>
-      {label ? (
-        <div className="menu__label" aria-hidden="true">
-          {label}
-        </div>
-      ) : null}
-      {children}
-    </div>
-  );
-}
-
-export function MenuItem({
-  onSelect,
-  icon,
-  checked,
-  kind = "item",
-  children,
-}: {
-  onSelect: () => void;
-  icon?: ReactNode;
-  /** For checkbox and radio items. */
-  checked?: boolean;
-  kind?: "item" | "checkbox" | "radio";
-  children: ReactNode;
-}) {
-  const role = kind === "item" ? "menuitem" : kind === "checkbox" ? "menuitemcheckbox" : "menuitemradio";
-  return (
-    <button type="button" className="menu__item" role={role} aria-checked={kind === "item" ? undefined : !!checked} tabIndex={-1} onClick={onSelect}>
-      {icon}
-      {children}
-    </button>
+  }, [anchor, onClose]);
+  const out: ReactNode[] = [];
+  let group: string | undefined;
+  items.forEach((it, i) => {
+    if (it.group && it.group !== group) {
+      group = it.group;
+      out.push(<h3 key={`g${i}`}>{group}</h3>);
+    }
+    out.push(
+      <button
+        key={i}
+        type="button"
+        role="menuitem"
+        disabled={it.disabled}
+        onClick={() => {
+          onClose();
+          it.run();
+        }}
+      >
+        {it.label}
+        {it.hint ? <span className="hint">{it.hint}</span> : null}
+      </button>,
+    );
+  });
+  return createPortal(
+    <div className="menu" role="menu" ref={el} style={{ overflowY: "auto" }}>
+      {out}
+    </div>,
+    document.body,
   );
 }

@@ -1,232 +1,121 @@
-/*
- * AxiHub design tokens.
- *
- * The world: a front-desk key rack. A lacquered rail holds one slot per device,
- * each with a lamp that is lit while the device is in. The open slot reaches into
- * the page, so the tab and its page read as one piece.
- *
- * Colour jobs (nothing else gets colour):
- *   --rail*        the lacquer shell: the device rail
- *   --accent*      primary actions, switches that are on, links
- *   --live*        the lamp: online and connecting only, never decoration
- *   --brass        attention: keyboard focus, a change you have not looked at yet
- *   --danger/warn  errors, destructive actions, low battery
- *   --mock*        the strip that marks simulated data
- *
- * Light is the default; dark follows the system. A [data-theme] attribute on
- * <html> can force either (not used by the app yet, kept for a future setting).
- */
-
+/* AxiHub · Tabletop design tokens (design/tabletop/DESIGN.md, section 2). Light on :root; dark redefines the
+   same names, following the system unless Settings forces a theme (<html data-theme="light|dark">). */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
-  /* Type */
-  --font-ui: "Hanken Grotesk Variable", "Segoe UI Variable Text", "Segoe UI", "Noto Sans", Cantarell, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", "Cascadia Mono", "Hack", "Noto Sans Mono", ui-monospace, monospace;
+  /* The room: a wall behind, a desk the devices stand on. */
+  --wall: #EDECE8;
+  --desk: #E0DED8;
+  --desk-edge: #D2CFC8;
+  --desk-lip: #F7F6F2;
+  --shelf: #E6E4DF;
+  --shelf-edge: #D6D3CC;
+  --contact: rgba(28, 26, 22, 0.30);
+  --ambient: rgba(28, 26, 22, 0.14);
 
-  --text-xs: 0.75rem;     /* 12: timestamps, meta */
-  --text-sm: 0.8125rem;   /* 13: secondary lines */
-  --text-base: 0.875rem;  /* 14: body, controls */
-  --text-md: 1rem;        /* 16: emphasised values, section titles */
-  --text-lg: 1.25rem;     /* 20: page titles on narrow windows */
-  --text-xl: 1.625rem;    /* 26: page titles */
-  --text-2xl: 2.125rem;   /* 34: device name */
-  --text-code: 3.25rem;   /* 52: the pairing code */
-  --text-mono: 0.78rem;   /* 12.5: log lines, device IDs, tokens, paths (JetBrains Mono) */
+  /* Paper: things laid on the desk. */
+  --paper: #FFFFFF;
+  --paper-2: #F6F5F2;
+  --paper-3: #EDEBE7;
+  --paper-line: #E4E2DD;
 
-  --leading-tight: 1.15;
-  --leading-snug: 1.35;
-  --leading-body: 1.5;
+  /* Ink. */
+  --ink: #161615;
+  --ink-2: #57564F;
+  --ink-3: #737168;
+  --ink-inv: #FFFFFF;
 
-  --weight-regular: 420;
-  --weight-medium: 520;
-  --weight-semibold: 620;
-  --weight-bold: 700;
+  /* One action colour. */
+  --accent: #2F5BFF;
+  --accent-ink: #2448D8;
+  --accent-hover: #2550F0;
+  --on-accent: #FFFFFF;
+  --accent-soft: #E3E9FF;
 
-  /* Space: a 4px base. */
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 0.75rem;
-  --space-4: 1rem;
-  --space-5: 1.25rem;
-  --space-6: 1.5rem;
-  --space-8: 2rem;
-  --space-10: 2.5rem;
-  --space-12: 3rem;
-  --space-16: 4rem;
+  /* Status. Green only means "awake and connected". */
+  --live: #18915A;
+  --warn: #A85A00;
+  --danger: #C8321F;
+  --danger-soft: #FBE4E0;
+  --on-danger: #FFFFFF;
 
-  /* Shape */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-pill: 999px;
+  /* Device materials. Glass is glass: the same in both themes. */
+  --glass: #0C0D0F;
+  --glass-rim: #000000;
+  --face-ink: #F4F3EF;
+  --face-ink-2: rgba(244, 243, 239, 0.70);
+  --face-ink-3: rgba(244, 243, 239, 0.54);
+  --face-line: rgba(244, 243, 239, 0.14);
+  --face-accent: #8FA6FF;
+  --graphite: #2A2B2E;
+  --graphite-hi: #4A4C51;
+  --carbon: #1D1D1F;
+  --carbon-hi: #3A3A3D;
+  --alu: #C9CBCE;
+  --alu-hi: #E4E5E7;
+  --alu-lo: #A7AAAE;
+  --rim: rgba(255, 255, 255, 0);
 
-  /* Layout */
-  --rail-width: 264px;
-  --rail-width-compact: 76px;
-  --bar-height: 56px;
-  --page-max: 52rem;
-  --control-height: 2.25rem;
-  --control-height-sm: 1.875rem;
+  /* Floating things: menus, toasts, dialogs, the control hint. */
+  --pop: 0 1px 2px rgba(20, 18, 14, 0.08), 0 12px 32px -8px rgba(20, 18, 14, 0.22);
+  --scrim: rgba(22, 21, 18, 0.32);
 
-  /* Motion: short, ease-out, only where it explains a change. */
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --dur-fast: 120ms;
-  --dur-base: 180ms;
-  --dur-slow: 260ms;
+  /* Type: Bricolage Grotesque. Six sizes, each at least 1.25x the one below. */
+  --font: "Bricolage Grotesque", "Segoe UI Variable Text", "Segoe UI", Roboto, "Noto Sans", Cantarell, system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", ui-monospace, monospace;
+  --t-meta: 12.5px;
+  --t-body: 15px;
+  --t-title: 19px;
+  --t-head: 24px;
+  --t-display: 32px;
+  --t-hero: 44px;
 
-  /* ---- Light ---- */
-  --ground: oklch(97.4% 0.005 182);
-  --ground-sunk: oklch(95.2% 0.007 182);
-  --surface: oklch(99.4% 0.002 182);
-  --line: oklch(89.5% 0.009 186);
-  --line-strong: oklch(81% 0.013 186);
+  /* Space: 4 px base. */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s14: 56px; --s18: 72px;
 
-  --ink: oklch(23% 0.022 205);
-  --ink-muted: oklch(44% 0.02 200);
-  --ink-faint: oklch(53% 0.016 200);
-  --ink-on-accent: oklch(98.5% 0.006 180);
+  /* Radii: controls are pills, things are rounded rectangles. */
+  --r-sm: 8px; --r-md: 12px; --r-lg: 18px; --r-xl: 22px; --r-pill: 999px;
 
-  --rail: oklch(30.5% 0.047 186);
-  --rail-hover: oklch(34% 0.05 186);
-  --rail-line: oklch(40% 0.045 186);
-  --rail-ink: oklch(96% 0.01 180);
-  --rail-ink-muted: oklch(80% 0.028 182);
+  /* Motion. Curves for CSS transitions; springs live in src/motion/spring.ts. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-switch: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --t-press: 120ms; --t-quick: 180ms; --t-ui: 240ms;
 
-  --accent: oklch(39% 0.068 186);
-  --accent-hover: oklch(34% 0.065 186);
-  --accent-soft: oklch(92.5% 0.025 184);
-  --accent-ink: oklch(36% 0.068 186);
-
-  --live: oklch(62% 0.165 148);
-  --live-halo: oklch(72% 0.17 148 / 0.32);
-  --live-on-rail: oklch(80% 0.19 146);
-  --live-halo-on-rail: oklch(80% 0.19 146 / 0.3);
-  --lamp-off: oklch(62% 0.012 200);
-  --lamp-off-on-rail: oklch(66% 0.03 186);
-  --lamp-glass: oklch(86% 0.008 200);
-  --lamp-glass-on-rail: oklch(22% 0.03 188);
-  --rail-rule: oklch(96% 0.01 180 / 0.09);
-
-  --brass: oklch(55% 0.11 72);
-  --brass-on-rail: oklch(83% 0.12 82);
-
-  --danger: oklch(52% 0.19 27);
-  --danger-hover: oklch(46% 0.18 27);
-  --danger-soft: oklch(95% 0.03 27);
-  --warn: oklch(52% 0.13 62);
-
-  /* Mock marking has its own hue (lilac), so brass keeps meaning focus and unseen changes. */
-  --mock-bg: oklch(93.5% 0.03 305);
-  --mock-ink: oklch(38% 0.11 305);
-  --mock-line: oklch(85% 0.05 305);
-
-  --focus: var(--brass);
-  --focus-on-rail: var(--brass-on-rail);
-
-  --shadow-pop: 0 1px 2px oklch(20% 0.02 200 / 0.08), 0 8px 24px -6px oklch(20% 0.03 200 / 0.18);
-  --shadow-dialog: 0 2px 6px oklch(20% 0.02 200 / 0.1), 0 24px 48px -12px oklch(20% 0.03 200 / 0.3);
-  --shadow-chip: 0 1px 2px oklch(20% 0.02 200 / 0.12);
-  --scrim: oklch(20% 0.03 200 / 0.38);
-
-  --qr-dark: oklch(20% 0.02 205);
-  --qr-light: oklch(100% 0 0);
+  --focus: #2F5BFF;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --ground: oklch(21.5% 0.013 196);
-    --ground-sunk: oklch(19% 0.013 196);
-    --surface: oklch(25.5% 0.015 196);
-    --line: oklch(30.5% 0.016 196);
-    --line-strong: oklch(39% 0.018 196);
-
-    --ink: oklch(94.5% 0.008 186);
-    --ink-muted: oklch(77% 0.014 190);
-    --ink-faint: oklch(67% 0.014 192);
-    --ink-on-accent: oklch(19% 0.03 190);
-
-    --rail: oklch(14.5% 0.02 196);
-    --rail-hover: oklch(19.5% 0.024 194);
-    --rail-line: oklch(26% 0.022 194);
-    --rail-ink: oklch(93% 0.01 186);
-    --rail-ink-muted: oklch(72% 0.02 188);
-
-    --accent: oklch(79% 0.09 180);
-    --accent-hover: oklch(84% 0.085 180);
-    --accent-soft: oklch(30% 0.04 186);
-    --accent-ink: oklch(82% 0.085 180);
-
-    --live: oklch(78% 0.18 148);
-    --live-halo: oklch(78% 0.18 148 / 0.28);
-    --live-on-rail: oklch(80% 0.19 146);
-    --live-halo-on-rail: oklch(80% 0.19 146 / 0.28);
-    --lamp-off: oklch(55% 0.014 196);
-    --lamp-off-on-rail: oklch(52% 0.02 194);
-    --lamp-glass: oklch(27% 0.012 196);
-    --lamp-glass-on-rail: oklch(20% 0.02 196);
-    --rail-rule: oklch(93% 0.01 186 / 0.07);
-
-    --brass: oklch(82% 0.12 82);
-    --brass-on-rail: oklch(82% 0.12 82);
-
-    --danger: oklch(70% 0.16 25);
-    --danger-hover: oklch(76% 0.14 25);
-    --danger-soft: oklch(27% 0.05 25);
-    --warn: oklch(80% 0.13 78);
-
-    --mock-bg: oklch(27% 0.045 305);
-    --mock-ink: oklch(88% 0.06 305);
-    --mock-line: oklch(36% 0.06 305);
-
-    --shadow-pop: 0 1px 2px oklch(0% 0 0 / 0.3), 0 10px 28px -6px oklch(0% 0 0 / 0.5);
-    --shadow-dialog: 0 2px 8px oklch(0% 0 0 / 0.35), 0 28px 56px -12px oklch(0% 0 0 / 0.6);
-    --shadow-chip: 0 1px 2px oklch(0% 0 0 / 0.4);
-    --scrim: oklch(8% 0.01 200 / 0.6);
+    color-scheme: dark;
+    --wall: #111112; --desk: #1D1D1F; --desk-edge: #161617; --desk-lip: #2E2E31; --shelf: #19191B; --shelf-edge: #141415;
+    --contact: rgba(0, 0, 0, 0.62); --ambient: rgba(0, 0, 0, 0.36);
+    --paper: #252528; --paper-2: #2D2D30; --paper-3: #37373A; --paper-line: #343437;
+    --ink: #F1F0EC; --ink-2: #B0AEA7; --ink-3: #9C9A93; --ink-inv: #111112;
+    --accent: #7D97FF; --accent-ink: #9AAEFF; --accent-hover: #91A7FF; --on-accent: #0D0E12; --accent-soft: #232A44;
+    --live: #3FC27E; --warn: #E0A040; --danger: #FF7A66; --danger-soft: #3A1F1B; --on-danger: #1A0D0B;
+    --glass: #050506; --glass-rim: #000000;
+    --graphite: #34363A; --graphite-hi: #5A5D63; --carbon: #2A2A2D; --carbon-hi: #4A4A4F;
+    --alu: #6E7176; --alu-hi: #8E9196; --alu-lo: #55585C;
+    --rim: rgba(255, 255, 255, 0.16);
+    --pop: 0 1px 2px rgba(0, 0, 0, 0.5), 0 14px 36px -8px rgba(0, 0, 0, 0.7);
+    --scrim: rgba(0, 0, 0, 0.55);
+    --focus: #9AAEFF;
   }
 }
-
-/* Forced dark, mirroring the block above. */
 :root[data-theme="dark"] {
-  --ground: oklch(21.5% 0.013 196);
-  --ground-sunk: oklch(19% 0.013 196);
-  --surface: oklch(25.5% 0.015 196);
-  --line: oklch(30.5% 0.016 196);
-  --line-strong: oklch(39% 0.018 196);
-  --ink: oklch(94.5% 0.008 186);
-  --ink-muted: oklch(77% 0.014 190);
-  --ink-faint: oklch(67% 0.014 192);
-  --ink-on-accent: oklch(19% 0.03 190);
-  --rail: oklch(14.5% 0.02 196);
-  --rail-hover: oklch(19.5% 0.024 194);
-  --rail-line: oklch(26% 0.022 194);
-  --rail-ink: oklch(93% 0.01 186);
-  --rail-ink-muted: oklch(72% 0.02 188);
-  --accent: oklch(79% 0.09 180);
-  --accent-hover: oklch(84% 0.085 180);
-  --accent-soft: oklch(30% 0.04 186);
-  --accent-ink: oklch(82% 0.085 180);
-  --live: oklch(78% 0.18 148);
-  --live-halo: oklch(78% 0.18 148 / 0.28);
-  --live-on-rail: oklch(80% 0.19 146);
-  --live-halo-on-rail: oklch(80% 0.19 146 / 0.28);
-  --lamp-off: oklch(55% 0.014 196);
-  --lamp-off-on-rail: oklch(52% 0.02 194);
-  --lamp-glass: oklch(27% 0.012 196);
-  --lamp-glass-on-rail: oklch(20% 0.02 196);
-  --rail-rule: oklch(93% 0.01 186 / 0.07);
-  --brass: oklch(82% 0.12 82);
-  --brass-on-rail: oklch(82% 0.12 82);
-  --danger: oklch(70% 0.16 25);
-  --danger-hover: oklch(76% 0.14 25);
-  --danger-soft: oklch(27% 0.05 25);
-  --warn: oklch(80% 0.13 78);
-  --mock-bg: oklch(27% 0.045 305);
-  --mock-ink: oklch(88% 0.06 305);
-  --mock-line: oklch(36% 0.06 305);
-  --shadow-pop: 0 1px 2px oklch(0% 0 0 / 0.3), 0 10px 28px -6px oklch(0% 0 0 / 0.5);
-  --shadow-dialog: 0 2px 8px oklch(0% 0 0 / 0.35), 0 28px 56px -12px oklch(0% 0 0 / 0.6);
-  --shadow-chip: 0 1px 2px oklch(0% 0 0 / 0.4);
-  --scrim: oklch(8% 0.01 200 / 0.6);
+  color-scheme: dark;
+  --wall: #111112; --desk: #1D1D1F; --desk-edge: #161617; --desk-lip: #2E2E31; --shelf: #19191B; --shelf-edge: #141415;
+  --contact: rgba(0, 0, 0, 0.62); --ambient: rgba(0, 0, 0, 0.36);
+  --paper: #252528; --paper-2: #2D2D30; --paper-3: #37373A; --paper-line: #343437;
+  --ink: #F1F0EC; --ink-2: #B0AEA7; --ink-3: #9C9A93; --ink-inv: #111112;
+  --accent: #7D97FF; --accent-ink: #9AAEFF; --accent-hover: #91A7FF; --on-accent: #0D0E12; --accent-soft: #232A44;
+  --live: #3FC27E; --warn: #E0A040; --danger: #FF7A66; --danger-soft: #3A1F1B; --on-danger: #1A0D0B;
+  --glass: #050506; --glass-rim: #000000;
+  --graphite: #34363A; --graphite-hi: #5A5D63; --carbon: #2A2A2D; --carbon-hi: #4A4A4F;
+  --alu: #6E7176; --alu-hi: #8E9196; --alu-lo: #55585C;
+  --rim: rgba(255, 255, 255, 0.16);
+  --pop: 0 1px 2px rgba(0, 0, 0, 0.5), 0 14px 36px -8px rgba(0, 0, 0, 0.7);
+  --scrim: rgba(0, 0, 0, 0.55);
+  --focus: #9AAEFF;
 }

@@ -15,9 +15,14 @@
 //!   device's name. Input mode, sound, screen-off and window placement are remembered per device.
 //! - **Clipboard worker.** Checked when a device becomes reachable and every 30 s; started on
 //!   request, or by itself when the setting says so; otherwise the UI is told so it can offer it.
-//! - **Quit** stops every session and the adb server if AxiHub started it.
+//! - **Live screens** (`live.rs`): embedded sessions drawn by the web view itself, delivered over
+//!   a local WebSocket, with input carried back on it.
+//! - **Quit** stops every session (viewer windows and live screens) and the adb server if AxiHub
+//!   started it.
 
+pub mod basic;
 mod commands;
+pub mod live;
 pub mod logic;
 pub mod prefs;
 mod session;
@@ -25,6 +30,7 @@ pub mod view;
 mod win;
 
 pub use commands::*;
+
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -174,6 +180,8 @@ pub fn init(app: &AppHandle) {
         adb_lock: tokio::sync::Mutex::new(()),
     });
     app.manage(ScreenState(inner.clone()));
+    live::init(app);
+    basic::init(app);
     if Platform::current().is_err() {
         return;
     }
@@ -254,6 +262,10 @@ impl Inner {
             self.save_prefs(&p);
         }
         out
+    }
+
+    pub(crate) fn bundle(&self) -> Option<ToolBundle> {
+        self.model.lock().unwrap().bundle.clone()
     }
 
     pub(crate) fn adb(&self) -> Option<Adb> {
@@ -397,6 +409,37 @@ impl Inner {
     }
 
     // ------------------------------------------------------------ tools
+
+    /// Installs the screen tools from an archive the user chose (instead of downloading it). The
+    /// archive must be the pinned release: its SHA-256 is checked as for a download.
+    pub(crate) fn install_tools_from(self: &Arc<Self>, archive: PathBuf) {
+        if self.fetching.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let spec = match Platform::current() {
+            Ok(p) => ReleaseSpec::pinned(p),
+            Err(e) => {
+                self.fetching.store(false, Ordering::SeqCst);
+                self.model.lock().unwrap().tools = ToolsView::Unsupported { message: e.to_string() };
+                self.emit();
+                return;
+            }
+        };
+        self.model.lock().unwrap().tools = ToolsView::Fetching { stage: FetchStage::Verifying, received: 0, total: None };
+        self.emit();
+        let inner = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = axihub_devicetools::bundle::install_local_archive(&inner.tools_dir, &archive, &spec).await;
+            inner.fetching.store(false, Ordering::SeqCst);
+            match result {
+                Ok(bundle) => inner.tools_ready(bundle),
+                Err(e) => {
+                    inner.model.lock().unwrap().tools = ToolsView::Failed { message: e.to_string() };
+                    inner.emit();
+                }
+            }
+        });
+    }
 
     pub(crate) fn fetch_tools(self: &Arc<Self>) {
         if self.fetching.swap(true, Ordering::SeqCst) {
@@ -902,7 +945,14 @@ pub async fn shutdown(app: &AppHandle) {
     let inner = state.0.clone();
     inner.stopping.store(true, Ordering::SeqCst);
     inner.stop_watcher();
-    inner.stop_all_sessions().await;
+    let live = app.try_state::<live::LiveState>().map(|l| l.0.clone());
+    let live_stop = async {
+        if let Some(l) = live {
+            l.stop_all().await;
+        }
+        basic::stop_all(app).await;
+    };
+    tokio::join!(inner.stop_all_sessions(), live_stop);
     // Sessions keep their window placement as they end.
     let prefs = inner.model.lock().unwrap().prefs.clone();
     inner.save_prefs(&prefs);

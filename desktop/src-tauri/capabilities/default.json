@@ -1,10 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window's UI may call.",
-  "windows": ["main"],
+  "description": "What the UI may call: the main window, each device's pop-out window (its live screen in its own window, with AxiHub's own title bar), and the incoming-call window, and the debug-only screen lab window.",
+  "windows": ["main", "popout-*", "call", "screen-lab"],
   "permissions": [
     "core:default",
-    "core:window:allow-set-title"
+    "core:window:allow-set-title",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:window:allow-set-focus",
+    "core:window:allow-show",
+    "core:window:allow-minimize",
+    "core:window:allow-unminimize",
+    "core:event:allow-emit-to"
   ]
 }

@@ -1,32 +1,57 @@
-/** Where the main window is. Devices are the top level; the rest are app views. */
+import type { PaperId } from "../lib/papers";
+
+/** Where the main window is. The desk is home; a device's page is reached by picking it up. */
 export type Route =
-  | { view: "device"; id: string }
-  | { view: "add" }
-  | { view: "settings" }
-  | { view: "logs" }
-  /** Platform checks for development (debug builds; not in the rail). */
+  | { view: "home" }
+  /**
+   * A device's page. `id` is a paired device's id, "self" for this PC, or (debug builds) "adb:<serial>".
+   * `paper`: which of its papers lies open (the Overview when left out); `thread` opens a conversation on the
+   * Messages paper, with `compose` focusing its field. Switching papers is not a navigation (same key).
+   */
+  | { view: "device"; id: string; reply?: string; kind?: "phone" | "tablet"; paper?: PaperId; thread?: string; compose?: boolean }
+  | { view: "history"; id: string }
+  | { view: "pair" }
+  | { view: "settings"; sec?: string }
+  | { view: "log" }
+  | { view: "transfers" }
+  | { view: "appmodes"; id: string; from: "device" | "settings" }
+  | { view: "errors" }
+  /** Platform checks (debug builds). */
   | { view: "dev" };
 
-/** The tab id used for this device. Paired devices use their device ID. */
-export const SELF_TAB = "self";
+export type ViewName = Route["view"];
+
+export function routeKey(r: Route): string {
+  switch (r.view) {
+    case "device":
+    case "history":
+    case "appmodes":
+      return `${r.view}:${r.id}`;
+    default:
+      return r.view;
+  }
+}
 
 export function sameRoute(a: Route, b: Route): boolean {
-  if (a.view !== b.view) return false;
-  return a.view !== "device" || (b.view === "device" && a.id === b.id);
+  return routeKey(a) === routeKey(b);
 }
 
-/**
- * Keeps a device route valid: when the device it points at is gone (unpaired),
- * fall back to this device's tab.
- */
-export function resolveRoute(route: Route, pairedIds: readonly string[]): Route {
-  if (route.view === "device" && route.id !== SELF_TAB && !pairedIds.includes(route.id)) {
-    return { view: "device", id: SELF_TAB };
+/** Where Back (and Escape) goes from a route. */
+export function backOf(r: Route): Route {
+  switch (r.view) {
+    case "history":
+      return { view: "device", id: r.id };
+    case "appmodes":
+      return r.from === "settings" ? { view: "settings", sec: "notif" } : { view: "device", id: r.id };
+    default:
+      return { view: "home" };
   }
-  return route;
 }
 
-/** The first screen: the first paired device when there is one, otherwise this device. */
-export function initialRoute(pairedIds: readonly string[]): Route {
-  return { view: "device", id: pairedIds[0] ?? SELF_TAB };
+/** Keeps a route valid when the device it points at is gone (unpaired). */
+export function resolveRoute(r: Route, pairedIds: readonly string[]): Route {
+  if ((r.view === "device" || r.view === "history" || r.view === "appmodes") && r.id !== "self" && !r.id.startsWith("adb:") && !pairedIds.includes(r.id)) {
+    return { view: "home" };
+  }
+  return r;
 }

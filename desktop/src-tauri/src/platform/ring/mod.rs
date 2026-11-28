@@ -70,3 +70,33 @@ impl RingPlayer {
         *self.playing.lock().unwrap()
     }
 }
+
+/// An incoming call's sound: the system's looping call sound until stopped, or nothing while the
+/// system asks for quiet (do not disturb). Shares Windows' one sound channel with [`RingPlayer`].
+#[derive(Default)]
+pub struct CallSound {
+    playing: Mutex<bool>,
+}
+
+impl CallSound {
+    /// Starts it unless it plays or the system asks for quiet. Returns whether it plays.
+    pub fn start(&self) -> bool {
+        let mut playing = self.playing.lock().unwrap();
+        if *playing {
+            return true;
+        }
+        if imp::quiet() {
+            return false;
+        }
+        *playing = imp::play_call_sound().is_ok();
+        *playing
+    }
+
+    pub fn stop(&self) {
+        let mut playing = self.playing.lock().unwrap();
+        if *playing {
+            imp::stop();
+            *playing = false;
+        }
+    }
+}

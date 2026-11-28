@@ -9,7 +9,10 @@
  *
  * Whether the device is online is separate: history is readable offline, sending is not.
  */
-import type { Capability, CapabilityRole, PairedDevice, Phase2Capability, SelfInfo } from "../api/contract";
+import type { Capability, CapabilityRole, PairedDevice, Phase2Capability, Phase3Capability, SelfInfo } from "../api/contract";
+
+/** Every capability a device page can use. */
+export type FeatureId = Phase2Capability | Phase3Capability;
 
 export type Availability =
   /** usable (subject to being online) */
@@ -26,12 +29,19 @@ export type Availability =
  * notifications, where the desktop is a sink only (being a source is deferred) and the other device
  * must be a source. For the rest, offering the capability at all is enough.
  */
-const NEEDS: Record<Phase2Capability, { self: CapabilityRole[]; peer: CapabilityRole[] }> = {
+const NEEDS: Record<FeatureId, { self: CapabilityRole[]; peer: CapabilityRole[] }> = {
   clipboard: { self: [], peer: [] },
   notifications: { self: ["sink"], peer: ["source"] },
   files: { self: [], peer: [] },
   link: { self: [], peer: [] },
   ring: { self: [], peer: [] },
+  // Phase 3: this computer shows and controls; the other device has the phone line, plays, serves
+  // folders or captures its screen.
+  sms: { self: ["sink"], peer: ["source"] },
+  calls: { self: ["sink"], peer: ["source"] },
+  media: { self: ["sink"], peer: ["source"] },
+  storage: { self: ["sink"], peer: ["source"] },
+  screen: { self: ["sink"], peer: ["source"] },
 };
 
 function offers(caps: readonly Capability[], id: string, roles: readonly CapabilityRole[]): boolean {
@@ -40,11 +50,11 @@ function offers(caps: readonly Capability[], id: string, roles: readonly Capabil
 }
 
 /** Whether this device's hub implements the capability (in the role this device needs). */
-export function selfSupports(self: SelfInfo | null, id: Phase2Capability): boolean {
+export function selfSupports(self: SelfInfo | null, id: FeatureId): boolean {
   return !!self && offers(self.capabilities, id, NEEDS[id].self);
 }
 
-export function availability(self: SelfInfo | null, device: PairedDevice, id: Phase2Capability): Availability {
+export function availability(self: SelfInfo | null, device: PairedDevice, id: FeatureId): Availability {
   if (!selfSupports(self, id)) return { state: "no_core" };
   if (device.capabilities.length === 0) return { state: "no_peer", known: false };
   if (!offers(device.capabilities, id, NEEDS[id].peer)) return { state: "no_peer", known: true };
@@ -54,6 +64,11 @@ export function availability(self: SelfInfo | null, device: PairedDevice, id: Ph
 
 export function isReady(a: Availability): boolean {
   return a.state === "ready";
+}
+
+/** Whether the device offers a capability with a role (whatever this computer does), from its last hello. */
+export function peerOffers(device: PairedDevice, id: FeatureId, role: CapabilityRole = "source"): boolean {
+  return offers(device.capabilities, id, [role]);
 }
 
 /** The whole set for one device, computed once per render. */

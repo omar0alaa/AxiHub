@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Capability, NotificationItem, PairedDevice, SelfInfo, Transfer } from "../api/contract";
 import { upcomingAreas } from "./featureAreas";
 import { availability, deviceFeatures, deviceTabs, dropVerdict, unavailableReason } from "./features";
-import { appMonogram, applyChange, dayLabel, groupByDay, matchesFilter, mergeItems, oldestSeq, plainActions, replyAction } from "./notifications";
+import { appMonogram, applyChange, dayLabel, groupByDay, matchesFilter, mergeItems, oldestSeq, plainActions, replyAction, withoutPaperApps } from "./notifications";
 import { formatBytes, transferFraction, transferName, transferRate, transferStatus, webUrl } from "./transfers";
 
 const NOW = new Date(2026, 10, 13, 15, 0, 0).getTime();
@@ -13,7 +13,7 @@ const cap = (id: string, roles = BOTH): Capability => ({ id, roles, version: 1 }
 const phase2 = (notifRoles = BOTH) => [cap("status"), cap("clipboard"), cap("notifications", notifRoles), cap("files"), cap("link"), cap("ring")];
 
 function self(caps: Capability[] = phase2(["sink"])): SelfInfo {
-  return { id: "me", name: "PC", device_type: "desktop", platform: "windows", app_version: "0.1.0", status: null, capabilities: caps };
+  return { id: "me", name: "PC", device_type: "desktop", platform: "windows", app_version: "0.1.0", status: null, capabilities: caps, model: null };
 }
 
 function device(over: Partial<PairedDevice> = {}): PairedDevice {
@@ -31,6 +31,7 @@ function device(over: Partial<PairedDevice> = {}): PairedDevice {
     capabilities: phase2(),
     disabled_capabilities: [],
     addresses: [],
+    model: null,
     ...over,
   };
 }
@@ -65,6 +66,7 @@ function transfer(over: Partial<Transfer> = {}): Transfer {
     error: null,
     saved_paths: [],
     started_at: NOW,
+    origin: "send",
     ...over,
   };
 }
@@ -215,5 +217,28 @@ describe("transfer view logic", () => {
     for (const bad of ["example.com", "file:///C:/x", "ms-settings:privacy", "javascript:alert(1)", "https://", "https://u@evil.example", "two words"]) {
       expect(webUrl(bad)).toBeNull();
     }
+  });
+});
+
+describe("notifications Messages and Calls already show", () => {
+  const texts = item({ key: "t", app_id: "com.example.messages", app_name: "Messages" });
+  const dialler = item({ key: "d", app_id: "com.example.dialer", app_name: "Phone" });
+  const chat = item({ key: "w" });
+  const list = [texts, dialler, chat];
+  const apps = { messaging_app_id: "com.example.messages", dialer_app_id: "com.example.dialer" };
+  const keys = (l: readonly NotificationItem[]) => l.map((n) => n.key);
+
+  it("leaves out the messaging app and the dialler while the papers cover the phone", () => {
+    expect(keys(withoutPaperApps(list, apps, { messages: true, calls: true }))).toEqual(["w"]);
+  });
+
+  it("keeps the messaging app's notifications while Messages is off, and the dialler's while Calls is", () => {
+    expect(keys(withoutPaperApps(list, apps, { messages: false, calls: true }))).toEqual(["t", "w"]);
+    expect(keys(withoutPaperApps(list, apps, { messages: true, calls: false }))).toEqual(["d", "w"]);
+  });
+
+  it("hides nothing for an app the phone has not named", () => {
+    expect(keys(withoutPaperApps(list, { messaging_app_id: null, dialer_app_id: null }, { messages: true, calls: true }))).toEqual(["t", "d", "w"]);
+    expect(keys(withoutPaperApps(list, undefined, { messages: true, calls: true }))).toEqual(["t", "d", "w"]);
   });
 });

@@ -1,10 +1,11 @@
 /**
- * The app contract (docs/08-app-contract.md, phase 1, and docs/09-phase2-contract.md, phase 2) as TypeScript.
+ * The app contract (docs/08-app-contract.md, phase 1, docs/09-phase2-contract.md, phase 2, and
+ * docs/10-phase3-contract.md, phase 3) as TypeScript.
  *
  * Everything here mirrors the document one to one: field names stay snake_case,
  * times are Unix milliseconds, and command and event names are the contract's own.
  * When the contract changes, change this file first; the compiler then lists every
- * place in the UI that has to follow. Last brought in line with the contract on 2026-11-14 (core 0.3.0).
+ * place in the UI that has to follow. Last brought in line with the contract on 2026-11-28 (core 0.6.0).
  */
 
 import { sentence } from "../lib/text";
@@ -29,6 +30,8 @@ export interface SelfInfo {
   status: DeviceStatus | null;
   /** what this device offers to others */
   capabilities: Capability[];
+  /** the maker and model the shell reported (HubConfig.model); null when unknown */
+  model: string | null;
 }
 
 export interface DeviceStatus {
@@ -38,6 +41,8 @@ export interface DeviceStatus {
   charging: boolean | null;
   network: NetworkKind | null;
   updated_at: number;
+  /** the Wi-Fi network's name when the device's platform gives it without extra permissions; null otherwise, never guessed */
+  wifi_name: string | null;
 }
 
 export type CapabilityRole = "source" | "sink";
@@ -73,6 +78,8 @@ export interface PairedDevice {
    * duplicates, empty when unknown. Not the dial list. Carried by paired_changed.
    */
   addresses: string[];
+  /** the device's model as its platform reports it (from the hello, kept while offline); null when unknown */
+  model: string | null;
 }
 
 export interface NearbyDevice {
@@ -222,6 +229,15 @@ export interface NotificationItem {
  */
 export type NotificationAppMode = "sync" | "no_history" | "off";
 
+/**
+ * A phone's messaging and dialler apps (`get_phone_apps`): their own notifications repeat what Messages and Calls
+ * show. Each is null while unknown (not announced, a 0.4.0 phone) and while `sms` / `calls` is off for the phone.
+ */
+export interface PhoneApps {
+  messaging_app_id: string | null;
+  dialer_app_id: string | null;
+}
+
 export interface NotificationApp {
   app_id: string;
   app_name: string;
@@ -243,6 +259,8 @@ export interface NotificationSettings {
   history_days: number;
   /** devices whose notifications are received, stored and listed but not presented here; a patch replaces the whole list */
   silent_devices: DeviceId[];
+  /** other devices may change this device's app modes (list/set_remote_notification_app_mode); default true */
+  allow_remote_app_modes: boolean;
 }
 
 export type NotificationListState = "active" | "all";
@@ -267,6 +285,8 @@ export interface Transfer {
   /** filled as incoming items complete */
   saved_paths: string[];
   started_at: number;
+  /** "storage": a copy fetched from another device's files (storage_fetch) */
+  origin: "send" | "storage";
 }
 
 export interface FileSettings {
@@ -276,6 +296,239 @@ export interface FileSettings {
   auto_accept: boolean;
   /** open received links at once (true) or notify (false, the default); stored by the core, acted on by the shell */
   open_links: boolean;
+}
+
+// ---------------------------------------------------------------- phase 3 types (docs/10-phase3-contract.md)
+
+/** Capability IDs added in phase 3. Each can be switched off per device with `set_capability_enabled`. */
+export const PHASE3_CAPABILITIES = ["sms", "calls", "media", "storage", "screen"] as const;
+export type Phase3Capability = (typeof PHASE3_CAPABILITIES)[number];
+
+export interface NetworkHealth {
+  /** "off" when local_network_only */
+  relay: "off" | "connecting" | "connected" | "unreachable";
+  relay_name: string | null;
+  relay_latency_ms: number | null;
+  discovery: "running" | "restarting" | "stopped";
+  /** this device's LAN addresses that discovery announces */
+  local_addresses: string[];
+  updated_at: number;
+}
+
+export interface ClipboardRecord {
+  device: DeviceId;
+  direction: "sent" | "received";
+  content: ClipboardContent;
+  time: number;
+}
+
+export interface ActivityEntry {
+  /** increases; newest highest */
+  id: number;
+  time: number;
+  /** the other device, when there is one */
+  device: DeviceId | null;
+  kind: string;
+  /** small facts for the sentence the shell writes; never content */
+  detail: Record<string, string>;
+}
+
+export type SmsStatus = "received" | "sending" | "sent" | "failed";
+
+export interface SmsMessage {
+  /** the phone */
+  source: DeviceId;
+  id: string;
+  seq: number;
+  thread: string;
+  /** the other party as the phone stores it (a number or a sender name) */
+  address: string;
+  contact_name: string | null;
+  direction: "incoming" | "outgoing";
+  /** for an MMS: its text part */
+  body: string;
+  /** MMS parts not carried (0 for SMS) */
+  attachments: number;
+  kind: "sms" | "mms";
+  time: number;
+  read: boolean;
+  status: SmsStatus;
+  /** SIM slot, when the phone has more than one */
+  sim: number | null;
+}
+
+export interface SmsThread {
+  source: DeviceId;
+  thread: string;
+  addresses: string[];
+  contact_name: string | null;
+  last: SmsMessage;
+  unread: number;
+  count: number;
+  /** with a query: the newest message that matched (`matched` in Rust) */
+  match: SmsMessage | null;
+}
+
+export type SmsSendState = "queued" | "sending" | "sent" | "failed";
+
+export interface SmsSendRequest {
+  request_id: string;
+  source: DeviceId;
+  address: string;
+  body: string;
+  sim: number | null;
+  state: SmsSendState;
+  error: string | null;
+  /** the SmsMessage it became, once the source reports it */
+  message_id: string | null;
+  time: number;
+}
+
+export interface SmsSettings {
+  /** present incoming messages of other devices here (default true) */
+  show_from_others: boolean;
+  /** 0: keep every synced message; otherwise prune older ones here */
+  keep_days: number;
+}
+
+export interface SimInfo {
+  slot: number;
+  label: string;
+}
+
+export type CallState = "ringing" | "dialing" | "active" | "held";
+
+export interface CallInfo {
+  source: DeviceId;
+  id: string;
+  state: CallState;
+  direction: "incoming" | "outgoing";
+  /** null: hidden or unknown */
+  number: string | null;
+  contact_name: string | null;
+  started_at: number;
+  connected_at: number | null;
+  sim: number | null;
+  /** null when the source cannot tell */
+  muted: boolean | null;
+}
+
+export interface CallRecord {
+  source: DeviceId;
+  id: string;
+  seq: number;
+  number: string | null;
+  contact_name: string | null;
+  kind: "incoming" | "outgoing" | "missed" | "declined";
+  time: number;
+  duration_s: number;
+  sim: number | null;
+}
+
+export type CallAction = "answer" | "decline" | "hang_up" | "silence" | "mute" | "unmute";
+
+export type MediaAction = "play" | "pause" | "toggle" | "next" | "previous" | "seek" | "stop";
+
+export interface MediaSession {
+  id: string;
+  app_id: string;
+  app_name: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration_ms: number | null;
+  /** at position_at; the viewer advances it by rate while playing */
+  position_ms: number | null;
+  position_at: number;
+  rate: number;
+  state: "playing" | "paused" | "stopped" | "buffering";
+  /** SHA-256 hex of the picture; see get_media_art */
+  art: string | null;
+  actions: MediaAction[];
+}
+
+export interface MediaVolume {
+  level: number;
+  max: number;
+  muted: boolean;
+}
+
+export interface MediaState {
+  source: DeviceId;
+  /** the one the device treats as current comes first */
+  sessions: MediaSession[];
+  volume: MediaVolume | null;
+  updated_at: number;
+}
+
+export interface StorageRoot {
+  id: string;
+  name: string;
+  kind: "internal" | "removable" | "folder";
+  total: number | null;
+  free: number | null;
+  writable: boolean;
+}
+
+export interface StorageEntry {
+  name: string;
+  /** relative to the root, "/"-separated, no leading slash */
+  path: string;
+  dir: boolean;
+  /** 0 for folders */
+  size: number;
+  modified: number;
+  mime: string | null;
+  /** storage_thumbnail can return a picture */
+  thumbnail: boolean;
+  duration_ms: number | null;
+}
+
+export interface StorageListing {
+  root: string;
+  path: string;
+  entries: StorageEntry[];
+  next: string | null;
+}
+
+export type StorageSort = "name" | "modified" | "size";
+
+export interface SharedFolder {
+  id: string;
+  name: string;
+  path: string;
+  writable: boolean;
+}
+
+export interface StorageSettings {
+  shared_folders: SharedFolder[];
+}
+
+export type ScreenSessionState = "requesting" | "awaiting_consent" | "starting" | "live" | "ended";
+
+export interface ScreenSession {
+  id: string;
+  peer: DeviceId;
+  role: "viewer" | "source";
+  state: ScreenSessionState;
+  /** of the video, 0 until live */
+  width: number;
+  height: number;
+  rotation: 0 | 90 | 180 | 270;
+  codec: "h264";
+  audio: boolean;
+  /** what the source will accept */
+  control: "none" | "touch";
+  /** why it ended, when not by the viewer */
+  error: string | null;
+  started_at: number;
+}
+
+/** What `screen_session_start` returns: the player's URL (the live-screen WebSocket) and the session. */
+export interface ScreenSessionStart {
+  url: string;
+  stream_id: string;
+  session: ScreenSession;
 }
 
 // ---------------------------------------------------------------- events
@@ -313,6 +566,28 @@ export interface HubEvents {
    * device reports it was silenced there, or when the connection to it is lost (it may still be ringing).
    */
   ring_state_changed: { device_id: DeviceId; ringing: boolean };
+  // Phase 3. The source-side events (sms_send_requested, call_action_requested, media_*_requested,
+  // screen_start_requested, ...) are the shell's business: the desktop is not an SMS, calls or screen
+  // source, and its media source half lives in the shell.
+  network_health_changed: NetworkHealth;
+  clipboard_exchanged: ClipboardRecord;
+  remote_notification_apps_changed: { source: DeviceId };
+  /** Only on a real change of `get_phone_apps`. */
+  phone_apps_changed: { source: DeviceId };
+  activity_added: ActivityEntry;
+  /** `present`: new, live, incoming, unread, at most an hour old and show_from_others: announce it. */
+  sms_changed: { item: SmsMessage; is_new: boolean; backfill: boolean; present: boolean };
+  sms_removed: { source: DeviceId; ids: string[] };
+  /** Bulk change (a backfill, an import, clearing, pruning, marking read here): views reload. */
+  sms_history_changed: { source: DeviceId };
+  sms_send_changed: SmsSendRequest;
+  /** `ring` is true once, when a new incoming call starts ringing. An empty list when the source disconnects. */
+  calls_changed: { source: DeviceId; calls: CallInfo[]; ring: boolean };
+  call_history_changed: { source: DeviceId };
+  /** Empty `sessions` when nothing plays or the source disconnects. */
+  media_changed: MediaState;
+  /** The contract's `screen_changed`, under the shell's name (`screen_changed` is the Android screen feature's own event). */
+  screen_session_changed: ScreenSession;
 }
 
 export type HubEventName = keyof HubEvents;
@@ -333,6 +608,19 @@ export const HUB_EVENTS = [
   "ring_requested",
   "ring_stopped",
   "ring_state_changed",
+  "network_health_changed",
+  "clipboard_exchanged",
+  "remote_notification_apps_changed",
+  "phone_apps_changed",
+  "activity_added",
+  "sms_changed",
+  "sms_removed",
+  "sms_history_changed",
+  "sms_send_changed",
+  "calls_changed",
+  "call_history_changed",
+  "media_changed",
+  "screen_session_changed",
 ] as const satisfies readonly HubEventName[];
 
 // ---------------------------------------------------------------- commands
@@ -438,6 +726,74 @@ export interface HubApi {
 
   ring(device_id: DeviceId): Promise<void>;
   stop_ring(device_id: DeviceId): Promise<void>;
+
+  // ---- Phase 3 (docs/10-phase3-contract.md). The source-side commands (sms_upsert, calls_set, media_set,
+  // screen_accept, ...) are not here: the UI does not call them.
+
+  get_network_health(): Promise<NetworkHealth>;
+  /** The most recent content exchanged with that device in either direction (this run only). */
+  get_last_clipboard_for(device_id: DeviceId): Promise<ClipboardRecord | null>;
+  /** Asks the source now: "unreachable" when it is not connected, "failed" for an older core. */
+  list_remote_notification_apps(source: DeviceId): Promise<NotificationApp[]>;
+  /** The phone's messaging and dialler apps (kept while it is offline). */
+  get_phone_apps(source: DeviceId): Promise<PhoneApps>;
+  /** "failed" when the source keeps these choices on itself (allow_remote_app_modes false). */
+  set_remote_notification_app_mode(source: DeviceId, app_id: string, mode: NotificationAppMode): Promise<void>;
+  /** Newest first; `limit` 0 means 100. */
+  list_activity(device_id: DeviceId | null, before_id: number | null, limit: number): Promise<ActivityEntry[]>;
+  clear_activity(device_id: DeviceId | null): Promise<number>;
+  /** The shell's own entries (a screen shown over adb, which the core does not see). */
+  add_activity(kind: string, device_id: DeviceId | null, detail: Record<string, string>): Promise<ActivityEntry>;
+
+  /** Newest conversation first; next page: the last thread's last.time and thread. */
+  list_sms_threads(source: DeviceId, before_time: number | null, before_thread: string | null, limit: number, query: string | null): Promise<SmsThread[]>;
+  /** Newest first; next page: the last message's time and id. */
+  list_sms(source: DeviceId, thread: string, before_time: number | null, before_id: string | null, limit: number): Promise<SmsMessage[]>;
+  /** Returns at once in "queued"; "unreachable" when the phone is not connected (nothing is queued for later). */
+  send_sms(source: DeviceId, address: string, body: string, sim: number | null): Promise<SmsSendRequest>;
+  sms_mark_read(source: DeviceId, thread: string): Promise<void>;
+  list_sms_sims(source: DeviceId): Promise<SimInfo[]>;
+  clear_sms_history(source: DeviceId | null): Promise<void>;
+  get_sms_settings(): Promise<SmsSettings>;
+  update_sms_settings(patch: Partial<SmsSettings>): Promise<SmsSettings>;
+
+  list_calls(source: DeviceId | null): Promise<CallInfo[]>;
+  /**
+   * Answer, decline, silence, mute, unmute or hang up, by the best route (a shell command over the contract's
+   * call_action): through the phone line when this PC carries the phone's calls (the sound comes here), through
+   * the phone's AxiHub otherwise.
+   */
+  call_control(source: DeviceId, call_id: string, action: CallAction): Promise<void>;
+  /** Places a call on the phone, by the best route (as call_control). */
+  call_dial(source: DeviceId, number: string, sim: number | null): Promise<void>;
+  /** Moves a call's sound between this PC and the phone (the phone line only). */
+  call_route(source: DeviceId, call_id: string, to: "pc" | "phone"): Promise<void>;
+  list_call_history(source: DeviceId, before_time: number | null, before_id: string | null, limit: number, query: string | null): Promise<CallRecord[]>;
+
+  list_media(): Promise<MediaState[]>;
+  /** No confirmation: the next media_changed shows the effect. "invalid_argument" for seek without position_ms. */
+  media_command(source: DeviceId, session_id: string, action: MediaAction, position_ms: number | null): Promise<void>;
+  set_media_volume(source: DeviceId, level: number): Promise<void>;
+  /** A URL the page can show for a picture (the asset protocol over `<data_dir>/art/`), or null until fetched. */
+  media_art_url(hash: string): Promise<string | null>;
+
+  get_storage_settings(): Promise<StorageSettings>;
+  update_storage_settings(patch: Partial<StorageSettings>): Promise<StorageSettings>;
+  /** "unreachable" when not connected; "failed" when the device serves nothing. */
+  storage_roots(device_id: DeviceId): Promise<StorageRoot[]>;
+  storage_list(device_id: DeviceId, root: string, path: string, cursor: string | null, limit: number, sort: StorageSort, descending: boolean): Promise<StorageListing>;
+  /** A URL the page can show (a cached picture in `<data_dir>/thumbs/`), or null when there is none. */
+  storage_thumbnail_url(device_id: DeviceId, root: string, path: string, max_px: number): Promise<string | null>;
+  /** Copies here through the ordinary transfer machinery (an incoming transfer with origin "storage"). */
+  storage_fetch(device_id: DeviceId, root: string, paths: string[], dest_dir: string | null): Promise<Transfer>;
+  /** One file (at most 256 MiB) for a quick look: a URL the page can show, and its path. */
+  storage_open(device_id: DeviceId, root: string, path: string): Promise<{ path: string; url: string }>;
+  send_files_to(device_id: DeviceId, paths: string[], root: string, dir_path: string): Promise<Transfer>;
+
+  /** Asks the device to share its screen (the screen without debugging). Returns at once in "requesting". */
+  screen_session_start(device_id: DeviceId, audio: boolean): Promise<ScreenSessionStart>;
+  screen_session_stop(session_id: string): Promise<void>;
+  list_screen_sessions(): Promise<ScreenSession[]>;
 
   on<E extends HubEventName>(event: E, handler: (payload: HubEvents[E]) => void): Promise<Unsubscribe>;
 }

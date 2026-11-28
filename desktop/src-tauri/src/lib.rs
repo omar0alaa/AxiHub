@@ -13,14 +13,18 @@
 //! - `phase2`: phase 2 contract commands, the seam where the core's calls go, and the handlers
 //!   that turn core events into platform actions.
 //! - `dev`: the developer panel's commands (debug builds).
-//! - `screen`: phase 3, Android screen mirroring and control with the bundled scrcpy and adb
-//!   (`axihub-devicetools`), and the Android clipboard worker.
+//! - `screen`: Android screen mirroring and control with the bundled scrcpy and adb
+//!   (`axihub-devicetools`), the Android clipboard worker, and the screen without debugging (`basic`).
+//! - `phase3`: messages, calls (the call window and call sound), media, storage, network health,
+//!   activity and the other additions of docs/10-phase3-contract.md.
 
 mod autostart;
 mod dev;
 mod hub;
 mod phase2;
+mod phase3;
 mod platform;
+mod popout;
 mod screen;
 mod tray;
 mod window;
@@ -37,21 +41,31 @@ fn window_state_flags() -> StateFlags {
     StateFlags::all() & !StateFlags::VISIBLE
 }
 
+/// Debug builds started with `AXIHUB_DATA_DIR` are a test copy: they run beside the normal app
+/// (no single-instance hand-over either way) and keep their window placement to themselves.
+pub(crate) fn test_copy() -> bool {
+    cfg!(debug_assertions) && std::env::var("AXIHUB_DATA_DIR").is_ok_and(|d| !d.trim().is_empty())
+}
+
 pub fn run() {
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if !test_copy() {
         // Must be registered first: a second launch hands over to this process and exits.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            window::show_main(app);
-        }))
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                window::show_main(app);
+            }))
+            .plugin(
+                tauri_plugin_window_state::Builder::default()
+                    .with_state_flags(window_state_flags())
+                    .build(),
+            );
+    }
+    let app = builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![MINIMIZED_ARG]),
         ))
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_state_flags(window_state_flags())
-                .build(),
-        )
         // Used from Rust only (pickers, "show in folder", opening links); the UI has no direct access.
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -110,9 +124,65 @@ pub fn run() {
             phase2::commands::open_link,
             phase2::commands::stop_local_ring,
             phase2::commands::dev_tools_available,
-            // Phase 3: Android screens (shell commands, not in the core's contract).
+            // Phase 3 contract commands (docs/10-phase3-contract.md).
+            phase3::commands::get_network_health,
+            phase3::commands::get_last_clipboard_for,
+            phase3::commands::list_remote_notification_apps,
+            phase3::commands::get_phone_apps,
+            phase3::commands::set_remote_notification_app_mode,
+            phase3::commands::list_activity,
+            phase3::commands::clear_activity,
+            phase3::commands::add_activity,
+            phase3::commands::list_sms_threads,
+            phase3::commands::list_sms,
+            phase3::commands::send_sms,
+            phase3::commands::sms_mark_read,
+            phase3::commands::list_sms_sims,
+            phase3::commands::clear_sms_history,
+            phase3::commands::get_sms_settings,
+            phase3::commands::update_sms_settings,
+            phase3::commands::list_calls,
+            phase3::commands::call_action,
+            phase3::commands::dial,
+            phase3::commands::list_call_history,
+            phase3::commands::list_media,
+            phase3::commands::get_media,
+            phase3::commands::media_command,
+            phase3::commands::set_media_volume,
+            phase3::commands::get_media_art,
+            phase3::commands::get_storage_settings,
+            phase3::commands::update_storage_settings,
+            phase3::commands::storage_roots,
+            phase3::commands::storage_list,
+            phase3::commands::storage_thumbnail,
+            phase3::commands::storage_fetch,
+            phase3::commands::storage_open,
+            phase3::commands::send_files_to,
+            phase3::commands::list_screen_sessions,
+            screen::basic::screen_session_start,
+            screen::basic::screen_session_stop,
+            // Phase 3 shell commands: calls by the best route, the call window, call sound.
+            phase3::calls::call_control,
+            phase3::calls::call_dial,
+            phase3::calls::call_route,
+            phase3::calls::callwin_hide,
+            phase3::calls::callwin_resize,
+            phase3::calls::callwin_set_suppressed,
+            phase3::calls::callwin_open_main,
+            phase3::calls::calls_silenced,
+            phase3::calls::call_audio_state,
+            phase3::calls::call_audio_start,
+            phase3::calls::call_audio_setup,
+            phase3::calls::call_audio_decline,
+            phase3::calls::call_audio_forget,
+            phase3::commands::firewall_rule,
+            phase3::commands::get_close_action,
+            phase3::commands::set_close_action,
+            phase3::commands::open_bluetooth_settings,
+            // Android screens (shell commands, not in the core's contract).
             screen::screen_state,
             screen::screen_fetch_tools,
+            screen::screen_install_tools_file,
             screen::screen_update_settings,
             screen::screen_replace_adb_server,
             screen::screen_discover,
@@ -130,6 +200,21 @@ pub fn run() {
             screen::screen_worker_check,
             screen::screen_wireless_check,
             screen::screen_wireless_grant,
+            // Live screens inside the app (embedded sessions over a local WebSocket).
+            screen::live::screen_live_start,
+            screen::live::screen_live_stop,
+            screen::live::screen_live_list,
+            screen::live::dev_live_bench_url,
+            screen::live::dev_live_bench_channel,
+            screen::live::dev_lab_report,
+            screen::live::dev_cpu_times,
+            screen::live::dev_open_screen_lab,
+            screen::live::dev_lab_plan,
+            // Pop-out windows: a device's live screen in its own window.
+            popout::popout_open,
+            popout::popout_focus,
+            popout::popout_close,
+            popout::popout_list,
             // Developer panel (debug builds).
             dev::dev_clipboard_watch,
             dev::dev_clipboard_read,
@@ -143,6 +228,7 @@ pub fn run() {
         .setup(|app| {
             tray::create(app.handle())?;
             phase2::init(app.handle());
+            phase3::init(app.handle());
             screen::init(app.handle());
             hub::start(app.handle());
 
@@ -156,6 +242,14 @@ pub fn run() {
                     window::quit(&app);
                 });
             }
+            // Debug builds only: open the screen lab at start (AXIHUB_OPEN_SCREEN_LAB=1, or an
+            // automatic plan in AXIHUB_SCREEN_LAB_AUTO).
+            #[cfg(debug_assertions)]
+            if std::env::var_os("AXIHUB_OPEN_SCREEN_LAB").is_some() || std::env::var_os("AXIHUB_SCREEN_LAB_AUTO").is_some() {
+                if let Err(e) = screen::live::open_lab(app.handle()) {
+                    eprintln!("axihub: screen-lab: {e}");
+                }
+            }
 
             let started_at_login = std::env::args().any(|a| a == MINIMIZED_ARG);
             if !started_at_login {
@@ -163,15 +257,31 @@ pub fn run() {
             }
             Ok(())
         })
+        .manage(popout::PopoutState::default())
         .on_window_event(|window, event| {
+            if window.label().starts_with(popout::LABEL_PREFIX) {
+                if let WindowEvent::Destroyed = event {
+                    popout::on_destroyed(window.app_handle(), window.label());
+                }
+                return;
+            }
             if window.label() != window::MAIN {
                 return;
             }
             match event {
-                // Closing the window hides it; the hub keeps running in the tray.
+                // Closing the window does what the user chose: hide it (the hub keeps running in the
+                // tray) or quit. The first time, the window stays and asks.
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
-                    window::hide_main(window.app_handle());
+                    let app = window.app_handle();
+                    match phase3::system::load_prefs(app).close_action {
+                        Some(phase3::system::CloseAction::Quit) => window::quit(app),
+                        Some(phase3::system::CloseAction::Tray) => window::hide_main(app),
+                        None => {
+                            use tauri::Emitter;
+                            let _ = app.emit_to(window::MAIN, phase3::events::SHELL_CLOSE_ASKED, ());
+                        }
+                    }
                 }
                 // The UI handles drops itself (it knows which device is under the pointer); the
                 // shell records them for the developer panel.

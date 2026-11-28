@@ -16,7 +16,9 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
 
 /// Hides the main window to the tray, saving its size and position first.
 pub fn hide_main<R: Runtime>(app: &AppHandle<R>) {
-    let _ = app.save_window_state(crate::window_state_flags());
+    if !crate::test_copy() {
+        let _ = app.save_window_state(crate::window_state_flags());
+    }
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.hide();
     }
@@ -32,7 +34,9 @@ pub fn toggle_main<R: Runtime>(app: &AppHandle<R>) {
 
 /// Saves window state and ends the process. The only way out besides the OS.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
-    let _ = app.save_window_state(crate::window_state_flags());
+    if !crate::test_copy() {
+        let _ = app.save_window_state(crate::window_state_flags());
+    }
     app.exit(0);
 }
 

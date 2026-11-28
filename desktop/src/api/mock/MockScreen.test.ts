@@ -8,12 +8,12 @@ const PHONE = fakeDeviceId("phone");
 const TABLET = fakeDeviceId("tablet");
 
 function paired(id: string, name: string, type: "phone" | "tablet"): PairedDevice {
-  return { id, name, device_type: type, platform: "android", paired_at: 1, state: "online", path: "direct", rtt_ms: 9, last_seen: 1, status: null, capabilities: [], disabled_capabilities: [], addresses: [] };
+  return { id, name, device_type: type, platform: "android", paired_at: 1, state: "online", path: "direct", rtt_ms: 9, last_seen: 1, status: null, capabilities: [], disabled_capabilities: [], addresses: [], model: null };
 }
 
 /** Just enough of a hub for the mock screen: the paired list. */
 function hub(): HubApi {
-  const list = [paired(PHONE, "OnePlus Ace 3", "phone"), paired(TABLET, "MatePad 11.5 S", "tablet")];
+  const list = [paired(PHONE, "Pixel phone", "phone"), paired(TABLET, "MatePad tablet", "tablet")];
   return { list_paired: async () => list, on: async () => () => {} } as unknown as HubApi;
 }
 

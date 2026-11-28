@@ -13,7 +13,13 @@ import {
   PAIRING_OFFER_TTL_MS,
   PAIRING_SESSION_TIMEOUT_MS,
   isTerminalStage,
+  type CallAction,
   type Capability,
+  type MediaAction,
+  type NotificationAppMode,
+  type SmsSettings,
+  type StorageSettings,
+  type StorageSort,
   type ClipboardContent,
   type ClipboardSettings,
   type DeviceId,
@@ -42,6 +48,7 @@ import {
 } from "../contract";
 import { fakeDeviceId, randomBase32, randomCode } from "./ids";
 import { MockPhase2 } from "./phase2";
+import { MockPhase3 } from "./phase3";
 
 /** How the simulated other side answers a pairing request. */
 export type PeerOutcome = "accept" | "decline" | "no_answer" | "unreachable";
@@ -91,8 +98,14 @@ export interface MockHubOptions {
   simulate?: boolean;
   /** This device's platform. Defaults to a guess from the browser. */
   platform?: Platform;
-  /** "empty": no paired devices and nothing nearby, for the first-run screens. */
-  scenario?: "default" | "empty";
+  /**
+   * "empty": no paired devices and nothing nearby, for the first-run screens. "desk": the Tabletop review
+   * desk: the phone and the tablet awake (the tablet charging), the laptop asleep for the last two and a half
+   * hours. "phone": only the phone.
+   */
+  scenario?: "default" | "empty" | "desk" | "phone";
+  /** Extra synthetic devices, for the desk's layout with more devices (0 to 5). */
+  extraDevices?: number;
   /** Delay before get_self answers, to see the start-up screen. */
   startDelayMs?: number;
   /** Make get_self fail, to see the start-up error screen. */
@@ -107,17 +120,22 @@ export interface MockHubOptions {
 type Role = "source" | "sink";
 const BOTH: Role[] = ["source", "sink"];
 
-/** What a simulated Android device offers. */
-function androidCapabilities(phase2: boolean): Capability[] {
+/** What a simulated Android device offers. A phone has the phone line (sms, calls); both share their screen. */
+function androidCapabilities(phase2: boolean, phone = true): Capability[] {
   const caps: Capability[] = [{ id: "status", roles: [...BOTH], version: 1 }];
   if (!phase2) return caps;
   return [
     ...caps,
     { id: "clipboard", roles: [...BOTH], version: 1 },
-    { id: "notifications", roles: [...BOTH], version: 1 },
+    { id: "notifications", roles: [...BOTH], version: 2 },
     { id: "files", roles: [...BOTH], version: 1 },
     { id: "link", roles: [...BOTH], version: 1 },
     { id: "ring", roles: [...BOTH], version: 1 },
+    { id: "sms", roles: phone ? [...BOTH] : ["sink"], version: 1 },
+    { id: "calls", roles: phone ? [...BOTH] : ["sink"], version: 1 },
+    { id: "media", roles: [...BOTH], version: 1 },
+    { id: "storage", roles: [...BOTH], version: 1 },
+    { id: "screen", roles: [...BOTH], version: 1 },
   ];
 }
 
@@ -132,10 +150,19 @@ function computerCapabilities(phase2: boolean): Capability[] {
     { id: "files", roles: [...BOTH], version: 1 },
     { id: "link", roles: [...BOTH], version: 1 },
     { id: "ring", roles: [...BOTH], version: 1 },
+    { id: "sms", roles: ["sink"], version: 1 },
+    { id: "calls", roles: ["sink"], version: 1 },
+    { id: "media", roles: [...BOTH], version: 1 },
+    { id: "storage", roles: [...BOTH], version: 1 },
+    { id: "screen", roles: ["sink"], version: 1 },
   ];
 }
 
 type Handler<E extends HubEventName> = (payload: HubEvents[E]) => void;
+
+/** The phone fixtures' messaging and dialler apps (`get_phone_apps`). */
+const MESSAGING_APP = "com.google.android.apps.messaging";
+const DIALER_APP = "com.google.android.dialer";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -178,6 +205,7 @@ export class MockHub implements HubApi {
   private readonly hasPhase2: boolean;
   /** The phase 2 simulation; null when this hub is set up without phase 2. */
   readonly phase2: MockPhase2 | null;
+  readonly phase3: MockPhase3 | null;
 
   constructor(options: MockHubOptions = {}) {
     this.random = options.random ?? Math.random;
@@ -198,17 +226,19 @@ export class MockHub implements HubApi {
       device_type: "desktop",
       platform,
       app_version: "0.1.0",
-      status: { battery_percent: null, charging: null, network: "ethernet", updated_at: now },
+      status: { battery_percent: null, charging: null, network: "ethernet", updated_at: now, wifi_name: null },
       capabilities: computerCapabilities(this.hasPhase2),
+      model: "Desktop with a 27-inch monitor",
     };
 
     const android = androidCapabilities(this.hasPhase2);
+    const tabletCaps = androidCapabilities(this.hasPhase2, false);
     const computer = computerCapabilities(this.hasPhase2);
 
     this.paired = [
       {
         id: fakeDeviceId("phone"),
-        name: "OnePlus Ace 3",
+        name: "Pixel phone",
         device_type: "phone",
         platform: "android",
         paired_at: now - 9 * DAY,
@@ -216,14 +246,15 @@ export class MockHub implements HubApi {
         path: "direct",
         rtt_ms: 21,
         last_seen: now,
-        status: { battery_percent: 64, charging: false, network: "wifi", updated_at: now - 40_000 },
+        status: { battery_percent: 64, charging: false, network: "wifi", updated_at: now - 40_000, wifi_name: "Home Wi-Fi" },
         capabilities: clone(android),
         disabled_capabilities: [],
         addresses: ["192.0.2.27"],
+        model: "Pixel 9",
       },
       {
         id: fakeDeviceId("tablet"),
-        name: "MatePad 11.5 S",
+        name: "MatePad tablet",
         device_type: "tablet",
         platform: "android",
         paired_at: now - 9 * DAY + 4 * MINUTE,
@@ -231,14 +262,15 @@ export class MockHub implements HubApi {
         path: null,
         rtt_ms: null,
         last_seen: now - 2 * HOUR - 17 * MINUTE,
-        status: { battery_percent: 38, charging: false, network: "wifi", updated_at: now - 2 * HOUR - 17 * MINUTE },
-        capabilities: clone(android),
+        status: { battery_percent: 38, charging: false, network: "wifi", updated_at: now - 2 * HOUR - 17 * MINUTE, wifi_name: "Home Wi-Fi" },
+        capabilities: clone(tabletCaps),
         disabled_capabilities: [],
         addresses: [],
+        model: "MatePad 11.5 S",
       },
       {
         id: fakeDeviceId("laptop"),
-        name: "ThinkPad X1",
+        name: "Linux laptop",
         device_type: "laptop",
         platform: "linux",
         paired_at: now - 6 * DAY,
@@ -246,10 +278,11 @@ export class MockHub implements HubApi {
         path: null,
         rtt_ms: null,
         last_seen: now - 14 * MINUTE,
-        status: { battery_percent: 91, charging: true, network: "wifi", updated_at: now - 14 * MINUTE },
+        status: { battery_percent: 91, charging: true, network: "wifi", updated_at: now - 14 * MINUTE, wifi_name: null },
         capabilities: clone(computer),
         disabled_capabilities: [],
         addresses: [],
+        model: "ThinkPad X1 Carbon",
       },
     ];
 
@@ -279,6 +312,21 @@ export class MockHub implements HubApi {
       this.paired = [];
       this.nearbyFixtures = [];
     }
+    const desk = options.scenario === "desk" || options.scenario === "phone";
+    if (desk) {
+      // The review desk: the tablet awake and charging, the laptop asleep.
+      this.patchQuiet(fakeDeviceId("tablet"), { state: "online", path: "direct", rtt_ms: 34, last_seen: now, status: { battery_percent: 88, charging: true, network: "wifi", updated_at: now, wifi_name: null } });
+      this.patchQuiet(fakeDeviceId("laptop"), { state: "offline", path: null, rtt_ms: null, last_seen: now - 2 * HOUR - 29 * MINUTE, status: { battery_percent: 31, charging: false, network: "wifi", updated_at: now - 2 * HOUR - 29 * MINUTE, wifi_name: null } });
+    }
+    if (options.scenario === "phone") this.paired = this.paired.filter((d) => d.device_type === "phone");
+    const extras: PairedDevice[] = [
+      { id: fakeDeviceId("work"), name: "Work laptop", device_type: "laptop", platform: "windows", paired_at: now - 2 * DAY, state: "online", path: "direct", rtt_ms: 12, last_seen: now, status: { battery_percent: 76, charging: false, network: "wifi", updated_at: now, wifi_name: null }, capabilities: clone(computer), disabled_capabilities: [], addresses: [], model: null },
+      { id: fakeDeviceId("living"), name: "Living room tablet", device_type: "tablet", platform: "android", paired_at: now - 30 * DAY, state: "online", path: "relay", rtt_ms: 183, last_seen: now, status: { battery_percent: 7, charging: false, network: "wifi", updated_at: now, wifi_name: null }, capabilities: clone(android), disabled_capabilities: [], addresses: [], model: null },
+      { id: fakeDeviceId("office"), name: "Office desktop", device_type: "desktop", platform: "linux", paired_at: now - 40 * DAY, state: "offline", path: null, rtt_ms: null, last_seen: now - 3 * DAY, status: null, capabilities: clone(computer), disabled_capabilities: [], addresses: [], model: null },
+      { id: fakeDeviceId("old-phone"), name: "Old phone", device_type: "phone", platform: "android", paired_at: now - 60 * DAY, state: "connecting", path: null, rtt_ms: null, last_seen: now - 20 * MINUTE, status: { battery_percent: 100, charging: true, network: "wifi", updated_at: now - 20 * MINUTE, wifi_name: null }, capabilities: clone(android), disabled_capabilities: [], addresses: [], model: null },
+      { id: fakeDeviceId("spare"), name: "Spare phone", device_type: "phone", platform: "android", paired_at: now - 90 * DAY, state: "offline", path: null, rtt_ms: null, last_seen: now - 40 * DAY, status: { battery_percent: 54, charging: false, network: "wifi", updated_at: now - 40 * DAY, wifi_name: null }, capabilities: clone(android), disabled_capabilities: [], addresses: [], model: null },
+    ];
+    this.paired.push(...extras.slice(0, Math.max(0, Math.min(5, options.extraDevices ?? 0))));
 
     const simulate = options.simulate ?? true;
     this.phase2 =
@@ -294,24 +342,37 @@ export class MockHub implements HubApi {
             device: (id) => this.findPaired(id),
           })
         : null;
+    this.phase3 =
+      this.hasPhase2 && options.scenario !== "empty"
+        ? new MockPhase3({
+            selfId: () => this.self.id,
+            simulate,
+            emit: (event, payload) => this.emit(event, payload),
+            log: (level, message) => this.log(level, message),
+            after: (ms, fn) => this.after(ms, fn),
+            device: (id) => this.findPaired(id),
+            trackTransfer: (t) => this.phase2?.upsertTransfer(t),
+          })
+        : null;
 
     // Discovery: unpaired devices show up a moment after start.
     for (const ms of MOCK_TIMING.discoveryMs) {
       this.after(ms, () => this.emit("nearby_changed", this.visibleNearby()));
     }
 
-    // The Linux laptop reconnects: first through a relay, then on a direct path.
-    this.after(MOCK_TIMING.laptopRelayAtMs, () => {
+    // The Linux laptop reconnects: first through a relay, then on a direct path (not on the review desk,
+    // where it stays asleep).
+    if (!desk) this.after(MOCK_TIMING.laptopRelayAtMs, () => {
       const before = this.findPaired(fakeDeviceId("laptop"))?.last_seen ?? null;
       this.patchDevice(fakeDeviceId("laptop"), { state: "online", path: "relay", rtt_ms: 74, last_seen: Date.now() });
-      this.log("info", "ThinkPad X1 connected through a relay");
+      this.log("info", "Linux laptop connected through a relay");
       this.phase2?.onDeviceOnline(fakeDeviceId("laptop"), before);
     });
-    this.after(MOCK_TIMING.laptopDirectAtMs, () => {
+    if (!desk) this.after(MOCK_TIMING.laptopDirectAtMs, () => {
       const laptop = this.findPaired(fakeDeviceId("laptop"));
       if (laptop?.state !== "online") return;
       this.patchDevice(laptop.id, { path: "direct", rtt_ms: 9 });
-      this.log("info", "ThinkPad X1 switched to a direct path");
+      this.log("info", "Linux laptop switched to a direct path");
     });
 
     if (simulate) {
@@ -332,6 +393,7 @@ export class MockHub implements HubApi {
     this.timers.clear();
     for (const record of this.sessions.values()) record.timers.forEach(clearTimeout);
     this.phase2?.dispose();
+    this.phase3?.dispose();
     this.listeners.clear();
   }
 
@@ -496,6 +558,7 @@ export class MockHub implements HubApi {
     if (enabled) disabled.delete(capability_id);
     else disabled.add(capability_id);
     this.patchDevice(device_id, { disabled_capabilities: [...disabled] });
+    if (capability_id === "sms" || capability_id === "calls") this.emit("phone_apps_changed", { source: device_id });
     this.log("info", `${enabled ? "Enabled" : "Disabled"} ${capability_id} for ${device.name}`);
   }
 
@@ -644,6 +707,127 @@ export class MockHub implements HubApi {
     return this.p2().stop_ring(device_id);
   }
 
+  // ------------------------------------------------------------ phase 3 (see phase3.ts)
+
+  private p3(): MockPhase3 {
+    if (!this.phase3) throw new HubError("This is not available yet: the simulated hub was started without phase 3.", "failed");
+    return this.phase3;
+  }
+
+  get_network_health() {
+    return this.p3().get_network_health();
+  }
+  get_last_clipboard_for(device_id: DeviceId) {
+    return this.p3().get_last_clipboard_for(device_id);
+  }
+  async list_remote_notification_apps(source: DeviceId) {
+    const apps = (await this.p2().list_notification_history_apps(source)).map((a) => ({ app_id: a.app_id, app_name: a.app_name, mode: "sync" as const, last_seen: Date.now() }));
+    return this.p3().list_remote_notification_apps(source, apps);
+  }
+  /** The phone's messaging and dialler apps as its fixtures name them; null while `sms` / `calls` is off for it. */
+  async get_phone_apps(source: DeviceId) {
+    const device = this.findPaired(source);
+    if (!device) throw new HubError("That device is not paired.", "not_found");
+    const covers = (id: "sms" | "calls") => device.capabilities.some((c) => c.id === id && c.roles.includes("source")) && !device.disabled_capabilities.includes(id);
+    return { messaging_app_id: covers("sms") ? MESSAGING_APP : null, dialer_app_id: covers("calls") ? DIALER_APP : null };
+  }
+  set_remote_notification_app_mode(source: DeviceId, app_id: string, mode: NotificationAppMode) {
+    return this.p3().set_remote_notification_app_mode(source, app_id, mode);
+  }
+  list_activity(device_id: DeviceId | null, before_id: number | null, limit: number) {
+    return this.p3().list_activity(device_id, before_id, limit);
+  }
+  clear_activity(device_id: DeviceId | null) {
+    return this.p3().clear_activity(device_id);
+  }
+  add_activity(kind: string, device_id: DeviceId | null, detail: Record<string, string>) {
+    return this.p3().add_activity(kind, device_id, detail);
+  }
+  list_sms_threads(source: DeviceId, before_time: number | null, before_thread: string | null, limit: number, query: string | null) {
+    return this.p3().list_sms_threads(source, before_time, before_thread, limit, query);
+  }
+  list_sms(source: DeviceId, thread: string, before_time: number | null, before_id: string | null, limit: number) {
+    return this.p3().list_sms(source, thread, before_time, before_id, limit);
+  }
+  send_sms(source: DeviceId, address: string, body: string, sim: number | null) {
+    return this.p3().send_sms(source, address, body, sim);
+  }
+  sms_mark_read(source: DeviceId, thread: string) {
+    return this.p3().sms_mark_read(source, thread);
+  }
+  list_sms_sims(source: DeviceId) {
+    return this.p3().list_sms_sims(source);
+  }
+  clear_sms_history(source: DeviceId | null) {
+    return this.p3().clear_sms_history(source);
+  }
+  get_sms_settings() {
+    return this.p3().get_sms_settings();
+  }
+  update_sms_settings(patch: Partial<SmsSettings>) {
+    return this.p3().update_sms_settings(patch);
+  }
+  list_calls(source: DeviceId | null) {
+    return this.p3().list_calls(source);
+  }
+  call_control(source: DeviceId, call_id: string, action: CallAction) {
+    return this.p3().call_control(source, call_id, action);
+  }
+  call_dial(source: DeviceId, number: string, sim: number | null) {
+    return this.p3().call_dial(source, number, sim);
+  }
+  async call_route(): Promise<void> {
+    throw new HubError("The phone line is not connected, so the sound stays on the phone.", "failed");
+  }
+  list_call_history(source: DeviceId, before_time: number | null, before_id: string | null, limit: number, query: string | null) {
+    return this.p3().list_call_history(source, before_time, before_id, limit, query);
+  }
+  list_media() {
+    return this.p3().list_media();
+  }
+  media_command(source: DeviceId, session_id: string, action: MediaAction, position_ms: number | null) {
+    return this.p3().media_command(source, session_id, action, position_ms);
+  }
+  set_media_volume(source: DeviceId, level: number) {
+    return this.p3().set_media_volume(source, level);
+  }
+  media_art_url(hash: string) {
+    return this.p3().media_art_url(hash);
+  }
+  get_storage_settings() {
+    return this.p3().get_storage_settings();
+  }
+  update_storage_settings(patch: Partial<StorageSettings>) {
+    return this.p3().update_storage_settings(patch);
+  }
+  storage_roots(device_id: DeviceId) {
+    return this.p3().storage_roots(device_id);
+  }
+  storage_list(device_id: DeviceId, root: string, path: string, cursor: string | null, limit: number, sort: StorageSort, descending: boolean) {
+    return this.p3().storage_list(device_id, root, path, cursor, limit, sort, descending);
+  }
+  storage_thumbnail_url(device_id: DeviceId, root: string, path: string, max_px: number) {
+    return this.p3().storage_thumbnail_url(device_id, root, path, max_px);
+  }
+  storage_fetch(device_id: DeviceId, root: string, paths: string[], dest_dir: string | null) {
+    return this.p3().storage_fetch(device_id, root, paths, dest_dir);
+  }
+  storage_open(device_id: DeviceId, root: string, path: string) {
+    return this.p3().storage_open(device_id, root, path);
+  }
+  send_files_to(device_id: DeviceId, paths: string[], root: string, dir_path: string) {
+    return this.p3().send_files_to(device_id, paths, root, dir_path);
+  }
+  screen_session_start(device_id: DeviceId, audio: boolean) {
+    return this.p3().screen_session_start(device_id, audio);
+  }
+  screen_session_stop(session_id: string) {
+    return this.p3().screen_session_stop(session_id);
+  }
+  list_screen_sessions() {
+    return this.p3().list_screen_sessions();
+  }
+
   async on<E extends HubEventName>(event: E, handler: (payload: HubEvents[E]) => void): Promise<Unsubscribe> {
     let set = this.listeners.get(event);
     if (!set) {
@@ -708,6 +892,7 @@ export class MockHub implements HubApi {
       this.patchDevice(device_id, { state: "offline", path: null, rtt_ms: null, last_seen: Date.now() });
       this.log("info", `${device.name} went offline`);
       this.phase2?.onDeviceOffline(device_id);
+      this.phase3?.onDeviceOffline(device_id);
     }
   }
 
@@ -772,6 +957,11 @@ export class MockHub implements HubApi {
 
   private findPaired(id: DeviceId): PairedDevice | undefined {
     return this.paired.find((d) => d.id === id);
+  }
+
+  /** Sets up a device's starting state (no event, nothing logged). */
+  private patchQuiet(id: DeviceId, patch: Partial<PairedDevice>): void {
+    this.paired = this.paired.map((d) => (d.id === id ? { ...d, ...patch } : d));
   }
 
   private patchDevice(id: DeviceId, patch: Partial<PairedDevice>): void {
@@ -882,6 +1072,7 @@ export class MockHub implements HubApi {
       capabilities: [],
       disabled_capabilities: [],
       addresses: [],
+      model: null,
     };
     this.paired = [...this.paired.filter((d) => d.id !== peer.id), device];
     const fixture = this.nearbyFixtures.find((d) => d.id === peer.id);
@@ -905,6 +1096,7 @@ export class MockHub implements HubApi {
           charging: hasBattery ? false : null,
           network: peer.device_type === "desktop" ? "ethernet" : "wifi",
           updated_at: Date.now(),
+          wifi_name: null,
         },
       });
       this.log("info", `${peer.name} connected on a direct path`);
@@ -918,6 +1110,7 @@ export class MockHub implements HubApi {
         this.patchDevice(device.id, { state: "offline", path: null, rtt_ms: null, last_seen: Date.now() });
         this.log("info", `${device.name} disconnected: it was reachable only through a relay`);
         this.phase2?.onDeviceOffline(device.id);
+        this.phase3?.onDeviceOffline(device.id);
       }
     }
   }

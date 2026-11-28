@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HubError, isTerminalStage, toHubError, type PairedDevice, type PairingSession } from "../api/contract";
-import { initialRoute, resolveRoute, SELF_TAB } from "../app/route";
+import { backOf, resolveRoute, routeKey } from "../app/route";
 import { connectionDetail, orderPaired, pairableNearby, pendingIncoming, railDetail, settledStateChanges } from "./devices";
 import { describeCapability, upcomingAreas } from "./featureAreas";
 import {
@@ -32,6 +32,7 @@ function device(over: Partial<PairedDevice> = {}): PairedDevice {
     capabilities: [],
     disabled_capabilities: [],
     addresses: [],
+    model: null,
     ...over,
   };
 }
@@ -73,10 +74,10 @@ describe("format", () => {
 
   it("describes battery state, including no battery", () => {
     expect(batteryView(null)).toBeNull();
-    expect(batteryView({ battery_percent: null, charging: null, network: "ethernet", updated_at: 0 })).toBeNull();
-    expect(batteryView({ battery_percent: 64, charging: false, network: "wifi", updated_at: 0 })).toEqual({ percent: 64, level: "ok", label: "On battery" });
-    expect(batteryView({ battery_percent: 100, charging: true, network: null, updated_at: 0 })).toMatchObject({ level: "full", label: "Fully charged" });
-    expect(batteryView({ battery_percent: 9, charging: true, network: null, updated_at: 0 })).toMatchObject({ level: "critical", label: "Charging" });
+    expect(batteryView({ battery_percent: null, charging: null, network: "ethernet", updated_at: 0, wifi_name: null })).toBeNull();
+    expect(batteryView({ battery_percent: 64, charging: false, network: "wifi", updated_at: 0, wifi_name: null })).toEqual({ percent: 64, level: "ok", label: "On battery" });
+    expect(batteryView({ battery_percent: 100, charging: true, network: null, updated_at: 0, wifi_name: null })).toMatchObject({ level: "full", label: "Fully charged" });
+    expect(batteryView({ battery_percent: 9, charging: true, network: null, updated_at: 0, wifi_name: null })).toMatchObject({ level: "critical", label: "Charging" });
   });
 
   it("shortens and groups device IDs", () => {
@@ -179,15 +180,26 @@ describe("feature areas", () => {
 });
 
 describe("routes", () => {
-  it("opens the first paired device, or this device when none", () => {
-    expect(initialRoute(["d1", "d2"])).toEqual({ view: "device", id: "d1" });
-    expect(initialRoute([])).toEqual({ view: "device", id: SELF_TAB });
+  it("goes back to the desk when the open device is unpaired", () => {
+    expect(resolveRoute({ view: "device", id: "gone" }, ["d1"])).toEqual({ view: "home" });
+    expect(resolveRoute({ view: "history", id: "gone" }, ["d1"])).toEqual({ view: "home" });
+    expect(resolveRoute({ view: "device", id: "d1" }, ["d1"])).toEqual({ view: "device", id: "d1" });
+    expect(resolveRoute({ view: "device", id: "self" }, [])).toEqual({ view: "device", id: "self" });
+    expect(resolveRoute({ view: "device", id: "adb:SERIAL01" }, [])).toEqual({ view: "device", id: "adb:SERIAL01" });
+    expect(resolveRoute({ view: "settings" }, [])).toEqual({ view: "settings" });
   });
 
-  it("falls back to this device when the open one is unpaired", () => {
-    expect(resolveRoute({ view: "device", id: "gone" }, ["d1"])).toEqual({ view: "device", id: SELF_TAB });
-    expect(resolveRoute({ view: "device", id: "d1" }, ["d1"])).toEqual({ view: "device", id: "d1" });
-    expect(resolveRoute({ view: "settings" }, [])).toEqual({ view: "settings" });
+  it("knows where Back goes", () => {
+    expect(backOf({ view: "device", id: "d1" })).toEqual({ view: "home" });
+    expect(backOf({ view: "history", id: "d1" })).toEqual({ view: "device", id: "d1" });
+    expect(backOf({ view: "appmodes", id: "d1", from: "settings" })).toEqual({ view: "settings", sec: "notif" });
+    expect(backOf({ view: "appmodes", id: "d1", from: "device" })).toEqual({ view: "device", id: "d1" });
+    expect(backOf({ view: "transfers" })).toEqual({ view: "home" });
+  });
+
+  it("keys a route by its view and device", () => {
+    expect(routeKey({ view: "device", id: "d1", reply: "k" })).toBe(routeKey({ view: "device", id: "d1" }));
+    expect(routeKey({ view: "device", id: "d1" })).not.toBe(routeKey({ view: "history", id: "d1" }));
   });
 });
 

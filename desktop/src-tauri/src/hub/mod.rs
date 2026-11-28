@@ -67,6 +67,34 @@ pub mod events {
     pub const RING_STOPPED: &str = "ring_stopped";
     /// Payload: `{ device_id, ringing }`
     pub const RING_STATE_CHANGED: &str = "ring_state_changed";
+    // Phase 3 (docs/10-phase3-contract.md). The contract's names, except `screen_changed`: that name
+    // is the Android screen feature's own event (`crate::screen`), so the core's screen sessions go to
+    // the UI as `screen_session_changed`.
+    /// Payload: `NetworkHealth`
+    pub const NETWORK_HEALTH_CHANGED: &str = "network_health_changed";
+    /// Payload: `ClipboardRecord`
+    pub const CLIPBOARD_EXCHANGED: &str = "clipboard_exchanged";
+    /// Payload: `{ source }`
+    pub const REMOTE_NOTIFICATION_APPS_CHANGED: &str = "remote_notification_apps_changed";
+    pub const PHONE_APPS_CHANGED: &str = "phone_apps_changed";
+    /// Payload: `ActivityEntry`
+    pub const ACTIVITY_ADDED: &str = "activity_added";
+    /// Payload: `{ item, is_new, backfill, present }`
+    pub const SMS_CHANGED: &str = "sms_changed";
+    /// Payload: `{ source, ids }`
+    pub const SMS_REMOVED: &str = "sms_removed";
+    /// Payload: `{ source }`
+    pub const SMS_HISTORY_CHANGED: &str = "sms_history_changed";
+    /// Payload: `SmsSendRequest`
+    pub const SMS_SEND_CHANGED: &str = "sms_send_changed";
+    /// Payload: `{ source, calls, ring }`
+    pub const CALLS_CHANGED: &str = "calls_changed";
+    /// Payload: `{ source }`
+    pub const CALL_HISTORY_CHANGED: &str = "call_history_changed";
+    /// Payload: `MediaState`
+    pub const MEDIA_CHANGED: &str = "media_changed";
+    /// Payload: `ScreenSession` (the contract's `screen_changed`).
+    pub const SCREEN_SESSION_CHANGED: &str = "screen_session_changed";
 }
 
 const PHASE_RUNNING: u8 = 0;
@@ -155,9 +183,16 @@ async fn start_core(app: &AppHandle) -> Reply<Hub> {
     let mut config = HubConfig::new(data_dir.to_string_lossy().into_owned(), device_type());
     config.default_device_name = computer_name();
     config.app_version = app.package_info().version.to_string();
-    // The desktop is a notification sink only in phase 2 (it has no listener for its own).
+    // The desktop is a notification sink only (it has no listener for its own).
     config.notification_source = false;
     config.default_receive_dir = crate::platform::files::default_receive_dir(app).to_string_lossy().into_owned();
+    // Phase 3: what plays here is reported (`crate::phase3::media`), other devices' screens can be
+    // viewed here, and the hello names this computer's maker and model. SMS and calls are the phone's.
+    // The built-in status provider leaves the Wi-Fi name out: on Windows 11 reading it needs location
+    // access, which AxiHub does not ask for (contract 10, "Device model, Wi-Fi name").
+    config.media_source = true;
+    config.screen_sink = true;
+    config.model = crate::phase3::system::model();
     Hub::start(config, StartOptions::default()).await
 }
 
@@ -225,6 +260,7 @@ async fn on_started(app: &AppHandle, hub: &Hub) {
     refresh_tray(app, &hub.list_paired(), &mut shown);
     forward_events(app.clone(), hub.clone(), rx, shown);
     crate::phase2::on_core_started(app);
+    crate::phase3::on_core_started(app, hub);
 }
 
 // ---------------------------------------------------------------- events
@@ -276,7 +312,12 @@ fn forward(app: &AppHandle, hub: &Hub, event: HubEvent, tray_shown: &mut Vec<tra
             }
             let _ = app.emit(events::CLIPBOARD_RECEIVED, &ev);
         }
-        HubEvent::NotificationChanged(ev) => {
+        HubEvent::NotificationChanged(mut ev) => {
+            // The phone's messaging app and dialler announce what Messages and Calls already show (a text's
+            // own toast, the call window): not presented a second time.
+            if ev.present && hub.get_phone_apps(&ev.item.source).is_ok_and(|apps| shown_by_papers(&apps, &ev.item.app_id)) {
+                ev.present = false;
+            }
             // The core fetched the icon before this event (up to 3 s), so the path is there when it can be.
             let icon = ev.item.icon.as_deref().and_then(|hash| hub.get_notification_icon(hash).ok().flatten()).map(std::path::PathBuf::from);
             if let Err(e) = phase2::on_notification_changed(app, &ev, icon) {
@@ -313,7 +354,68 @@ fn forward(app: &AppHandle, hub: &Hub, event: HubEvent, tray_shown: &mut Vec<tra
         // This computer is not a notification source (`notification_source` is false), so the core
         // never sends these; there is no notification of its own to act on.
         HubEvent::NotificationActionRequested(_) | HubEvent::NotificationDismissRequested(_) => {}
+        // Phase 3. Emitted under the contract's names; those with a platform half run it too.
+        HubEvent::NetworkHealthChanged(health) => {
+            let _ = app.emit(events::NETWORK_HEALTH_CHANGED, &health);
+        }
+        HubEvent::ClipboardExchanged(record) => {
+            let _ = app.emit(events::CLIPBOARD_EXCHANGED, &record);
+        }
+        HubEvent::RemoteNotificationAppsChanged(ev) => {
+            let _ = app.emit(events::REMOTE_NOTIFICATION_APPS_CHANGED, &ev);
+        }
+        HubEvent::PhoneAppsChanged(ev) => {
+            let _ = app.emit(events::PHONE_APPS_CHANGED, &ev);
+        }
+        HubEvent::ActivityAdded(entry) => {
+            let _ = app.emit(events::ACTIVITY_ADDED, &entry);
+        }
+        HubEvent::SmsChanged(ev) => {
+            crate::phase3::on_sms_changed(app, hub, &ev);
+            let _ = app.emit(events::SMS_CHANGED, &ev);
+        }
+        HubEvent::SmsRemoved(ev) => {
+            let _ = app.emit(events::SMS_REMOVED, &ev);
+        }
+        HubEvent::SmsHistoryChanged(ev) => {
+            let _ = app.emit(events::SMS_HISTORY_CHANGED, &ev);
+        }
+        HubEvent::SmsSendChanged(request) => {
+            let _ = app.emit(events::SMS_SEND_CHANGED, &request);
+        }
+        HubEvent::CallsChanged(ev) => {
+            crate::phase3::calls::on_calls_changed(app, &ev);
+            let _ = app.emit(events::CALLS_CHANGED, &ev);
+        }
+        HubEvent::CallHistoryChanged(ev) => {
+            let _ = app.emit(events::CALL_HISTORY_CHANGED, &ev);
+        }
+        HubEvent::MediaChanged(state) => {
+            let _ = app.emit(events::MEDIA_CHANGED, &state);
+        }
+        // This computer is a media source: the core asks for a picture, a command or a volume.
+        HubEvent::MediaArtRequested(ev) => crate::phase3::media::on_art_requested(app, &ev.art_key),
+        HubEvent::MediaCommandRequested(ev) => crate::phase3::media::on_command(app, &ev),
+        HubEvent::MediaVolumeRequested(ev) => crate::phase3::media::on_volume(app, ev.level),
+        HubEvent::ScreenChanged(session) => {
+            crate::screen::basic::on_session_changed(app, &session);
+            let _ = app.emit(events::SCREEN_SESSION_CHANGED, &session);
+        }
+        // This computer is not an SMS, calls or screen source (`sms_source`, `calls_source` and
+        // `screen_source` are false), so the core never sends these.
+        HubEvent::SmsSendRequested(_)
+        | HubEvent::SmsMarkReadRequested(_)
+        | HubEvent::CallActionRequested(_)
+        | HubEvent::DialRequested(_)
+        | HubEvent::ScreenStartRequested(_)
+        | HubEvent::ScreenStopped(_) => {}
     }
+}
+
+/// Whether a phone notification's app is the messaging app or dialler whose texts and calls Messages
+/// and Calls show (the core leaves an id out while that feature is off for the phone).
+fn shown_by_papers(apps: &axihub_core::PhoneApps, app_id: &str) -> bool {
+    [&apps.messaging_app_id, &apps.dialer_app_id].into_iter().flatten().any(|id| id == app_id)
 }
 
 /// After events were lost: tell the UI to reload what it holds for phase 2. Transfers are sent as
@@ -329,7 +431,18 @@ fn refresh_phase2(app: &AppHandle, hub: &Hub, paired: &[PairedDevice], tray_show
     }
     for device in paired {
         forward(app, hub, HubEvent::NotificationHistoryChanged(SourceRef { source: device.id.clone() }), tray_shown);
+        // Phase 3: views of stored messages and call history reload; calls and media are sent as they are.
+        let _ = app.emit(events::SMS_HISTORY_CHANGED, &SourceRef { source: device.id.clone() });
+        let _ = app.emit(events::CALL_HISTORY_CHANGED, &SourceRef { source: device.id.clone() });
+        let _ = app.emit(events::PHONE_APPS_CHANGED, &SourceRef { source: device.id.clone() });
+        if let Ok(calls) = hub.list_calls(Some(&device.id)) {
+            let _ = app.emit(events::CALLS_CHANGED, &axihub_core::CallsChanged { source: device.id.clone(), calls, ring: false });
+        }
     }
+    for state in hub.list_media() {
+        let _ = app.emit(events::MEDIA_CHANGED, &state);
+    }
+    let _ = app.emit(events::NETWORK_HEALTH_CHANGED, &hub.get_network_health());
 }
 
 /// This device as the UI should see it. Until the phase 2 wiring is done (`phase2::CORE_PHASE2`),
@@ -543,4 +656,18 @@ pub fn export_logs(state: State<'_, HubState>) -> Reply<String> {
 #[tauri::command(rename_all = "snake_case")]
 pub fn recent_logs(state: State<'_, HubState>, max: usize) -> Reply<Vec<axihub_core::LogEntry>> {
     Ok(running(&state)?.recent_logs(max))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_by_papers;
+    use axihub_core::PhoneApps;
+
+    #[test]
+    fn only_the_named_messaging_app_and_dialler_are_shown_by_papers() {
+        let apps = PhoneApps { messaging_app_id: Some("com.example.messages".into()), dialer_app_id: None };
+        assert!(shown_by_papers(&apps, "com.example.messages"));
+        assert!(!shown_by_papers(&apps, "com.example.dialer"));
+        assert!(!shown_by_papers(&PhoneApps::default(), "com.example.messages"));
+    }
 }

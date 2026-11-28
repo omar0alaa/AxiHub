@@ -1,113 +1,174 @@
 /**
- * Development-only review hooks, read from the URL of the Vite dev server:
+ * Review hooks for the mock backend, read from the URL of the dev server (and the mock build), so every state
+ * of every screen can be opened and captured without clicking. They mirror the Tabletop prototype's URL
+ * parameters. They do nothing with the real backend.
  *
- *   ?view=add|settings|logs|self|dev|device:<n>    open that page first (<n> = 1-based paired device)
- *   ?tab=overview|screen|notifications|files|details   with view=device:<n>, open that view of the device
- *   ?screen=first-use|fetching|failed-download|ready|session|phone-off|phone-pairing|tablet-prompt|tablet-unknown|conflict|closed
- *                                                   the mock's Android screen state at start
- *   ?theme=light|dark                               force a theme (sets <html data-theme>)
- *   ?simulate=incoming|pair|pair-wait               drive the mock into a pairing state after start-up
- *   ?simulate=ring|offer|link|transfer|offline      phase 2: this computer rung, files waiting for an answer,
- *                                                   a link arriving, a transfer running, the phone offline
- *   ?mock=empty|slow|fail|phase1                    no devices; a start-up that never finishes; a start-up error;
- *                                                   a hub without phase 2 (what the real core shows today)
- *
- * They exist so screenshots of every state can be taken without clicking. They
- * do nothing in production builds (import.meta.env.DEV is false there).
+ *   ?view=home|device|history|pair|settings|log|transfers|thisdevice|appmodes|firstrun|errors|hubfail|dev
+ *   &device=phone|tablet|laptop|pc            which device a device view shows (default phone)
+ *   &live=starting|lost|failed|popped|off|mouse|asleep|focus|wireless|cable|allow|tools|adb
+ *   &state=ringing|reply|notify|offline|empty|two-popped
+ *   &count=1|2|4|5|9                           how many devices are on the desk
+ *   &step=nearby|code|done|nothing (pair) · search (history) · progress|done (send)
+ *   &prompt=files|saved|link|ring|pairreq|failed|getapp
+ *   &sec=<settings section>  &theme=light|dark  &motion=reduced
+ *   &mock=empty|slow|fail|phase1               start-up variants
+ *   &paper=overview|messages|calls|files       which paper of a device page lies open (phase 3)
+ *   &p3=<state>                                a phase 3 state, as the prototype's ?p3= (see runPhase3Review)
  */
 import type { HubApi } from "../api/contract";
 import { fakeDeviceId } from "../api/mock/ids";
-import { isMockHub, MOCK_TIMING, type MockHubOptions } from "../api/mock/MockHub";
-import type { MockScreenScenario } from "../api/mock/MockScreen";
-import { DEVICE_TAB_IDS, type DeviceTabId } from "../lib/features";
-import { SELF_TAB, type Route } from "./route";
+import { isMockHub, type MockHubOptions } from "../api/mock/MockHub";
+import type { MockScreen, MockScreenScenario } from "../api/mock/MockScreen";
+import type { LiveStore } from "../live/liveStore";
+import { mockSource } from "../live/players";
+import type { InPagePopouts } from "../live/popouts";
+import { runPhase3Review } from "./review3";
+import type { BrowserShell } from "../api/shell";
+import type { Route } from "./route";
 
 function params(): URLSearchParams | null {
-  if (!import.meta.env.DEV || typeof window === "undefined") return null;
+  if (typeof window === "undefined") return null;
   return new URLSearchParams(window.location.search);
 }
 
-export function reviewRoute(pairedIds: readonly string[]): Route | null {
-  const view = params()?.get("view");
-  if (!view) return null;
-  if (view === "add" || view === "settings" || view === "logs" || view === "dev") return { view };
-  if (view === "self") return { view: "device", id: SELF_TAB };
-  const m = /^device:(\d+)$/.exec(view);
-  const id = m ? pairedIds[Number(m[1]) - 1] : undefined;
-  return id ? { view: "device", id } : null;
+export function reviewParam(name: string): string | null {
+  return params()?.get(name) ?? null;
 }
 
-/** The device view to open first, from ?tab=. */
-export function reviewDeviceTab(route: Route): Record<string, DeviceTabId> {
-  const tab = params()?.get("tab");
-  if (route.view !== "device" || !tab || !(DEVICE_TAB_IDS as readonly string[]).includes(tab)) return {};
-  return { [route.id]: tab as DeviceTabId };
+const DEVICE: Record<string, string> = { phone: "phone", tablet: "tablet", laptop: "laptop" };
+
+export function reviewDeviceId(): string {
+  const d = reviewParam("device") ?? "phone";
+  if (d === "pc") return "self";
+  return fakeDeviceId(DEVICE[d] ?? "phone");
 }
 
 export function reviewMockOptions(): MockHubOptions {
-  const mock = params()?.get("mock");
+  const mock = reviewParam("mock");
   if (mock === "empty") return { scenario: "empty" };
   if (mock === "slow") return { startDelayMs: 60_000 };
   if (mock === "fail") return { failStart: true };
   if (mock === "phase1") return { phase2: false };
-  return {};
+  const view = reviewParam("view");
+  const count = Number(reviewParam("count") ?? "0");
+  if (view === "firstrun" || count === 1) return { scenario: "empty" };
+  if (count === 2) return { scenario: "phone" };
+  if (count === 5) return { scenario: "desk", extraDevices: 1 };
+  if (count === 9) return { scenario: "desk", extraDevices: 5 };
+  if (reviewParam("state") === "default") return {};
+  return { scenario: "desk" };
 }
 
-const SCREEN_SCENARIOS: readonly MockScreenScenario[] = [
-  "first-use",
-  "fetching",
-  "failed-download",
-  "ready",
-  "session",
-  "phone-off",
-  "phone-pairing",
-  "tablet-prompt",
-  "tablet-unknown",
-  "conflict",
-  "closed",
-];
+export function reviewScreenScenario(): MockScreenScenario {
+  const s = reviewParam("screen");
+  const live = reviewParam("live");
+  // Phase 3: the states where the phone's screen is offered without debugging need full control missing.
+  if (["overview", "overview-cards", "overview-clip", "routes", "consent", "basic", "viewonly", "declined", "noanswer", "busy", "setup"].includes(reviewParam("p3") ?? "")) return "phone-off";
+  if (live === "tools") return "first-use";
+  if (live === "adb") return "conflict";
+  if (live === "wireless") return "phone-off";
+  if (live === "allow") return "tablet-prompt";
+  const known: MockScreenScenario[] = ["first-use", "fetching", "failed-download", "ready", "session", "phone-off", "phone-pairing", "tablet-prompt", "tablet-unknown", "conflict", "closed"];
+  return known.find((k) => k === s) ?? "ready";
+}
 
-/** The mock's Screen state at start, from ?screen=. */
-export function reviewScreenScenario(): MockScreenScenario | undefined {
-  const s = params()?.get("screen");
-  return SCREEN_SCENARIOS.find((x) => x === s);
+export function reviewRoute(): Route | null {
+  const view = reviewParam("view");
+  if (!view) return null;
+  const id = reviewDeviceId();
+  switch (view) {
+    case "home":
+    case "firstrun":
+      return { view: "home" };
+    case "device": {
+      const paper = reviewParam("paper");
+      return { view: "device", id, reply: reviewParam("state") === "reply" ? "first" : undefined, paper: paper === "messages" || paper === "calls" || paper === "files" || paper === "overview" ? paper : undefined };
+    }
+    case "thisdevice":
+      return { view: "device", id: "self" };
+    case "history":
+      return { view: "history", id };
+    case "pair":
+      return { view: "pair" };
+    case "settings":
+      return { view: "settings", sec: reviewParam("sec") ?? undefined };
+    case "log":
+      return { view: "log" };
+    case "transfers":
+      return { view: "transfers" };
+    case "appmodes":
+      return { view: "appmodes", id, from: "device" };
+    case "errors":
+      return { view: "errors" };
+    case "dev":
+      return { view: "dev" };
+    default:
+      return null;
+  }
 }
 
 export function applyReviewTheme(): void {
-  const theme = params()?.get("theme");
+  const theme = reviewParam("theme");
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  if (reviewParam("motion") === "reduced") document.documentElement.dataset.motion = "reduced";
 }
 
-export function runReviewScenario(api: HubApi): void {
-  const scenario = params()?.get("simulate");
-  if (!scenario || !isMockHub(api)) return;
-  const den = fakeDeviceId("den");
-  const phone = fakeDeviceId("phone");
-  const after = MOCK_TIMING.discoveryMs[0] + 300;
+/** After start-up: put the mock into the state the URL asks for. */
+export function runReview(api: HubApi, screen: MockScreen | null, live: LiveStore, inPage: InPagePopouts | null, shell: BrowserShell | null = null): void {
+  if (!isMockHub(api)) return;
+  const p3 = reviewParam("p3");
+  if (p3) runPhase3Review(p3, api, live, shell);
   const p2 = api.phase2;
-  if (scenario === "incoming") {
-    setTimeout(() => {
-      void api.set_pairing_open(true).then(() => api.simulateIncomingRequest("code"));
-    }, 600);
-  } else if (scenario === "pair" || scenario === "pair-wait") {
-    setTimeout(() => {
-      void api.pair_with_nearby(den).then((s) => {
-        if (scenario === "pair-wait") {
-          setTimeout(() => void api.confirm_pairing(s.session_id, true), MOCK_TIMING.connectMs + 100);
-          api.setNextOutcome(null);
-        }
-      });
-    }, after);
-    if (scenario === "pair-wait") api.setNextOutcome("no_answer");
-  } else if (scenario === "ring") {
-    setTimeout(() => p2?.simulateRingRequest(phone), 500);
-  } else if (scenario === "offer") {
-    setTimeout(() => p2?.simulateIncomingTransfer(phone, { ask: true }), 500);
-  } else if (scenario === "link") {
-    setTimeout(() => p2?.simulateIncomingLink(phone), 500);
-  } else if (scenario === "transfer") {
-    setTimeout(() => void api.send_files(phone, ["C:\\Users\\you\\Videos\\Holiday in Porto.mp4"]), 300);
-  } else if (scenario === "offline") {
-    setTimeout(() => api.toggleOnline(phone), 300);
+  const phone = fakeDeviceId("phone");
+  const tablet = fakeDeviceId("tablet");
+  const id = reviewDeviceId();
+  const liveParam = reviewParam("live");
+  const state = reviewParam("state");
+  const prompt = reviewParam("prompt");
+  const step = reviewParam("step");
+  const after = (ms: number, fn: () => void) => window.setTimeout(fn, ms);
+
+  if (liveParam === "cable") screen?.setTabletLink("unplugged");
+  else if (liveParam === "allow") screen?.setTabletLink("prompt");
+  else if (reviewParam("device") === "tablet") screen?.setTabletLink("connected");
+  if (liveParam === "lost" || liveParam === "failed") after(1600, () => mockSource.players.get(`mock-${id}`)?.simulateDrop());
+  if (liveParam === "failed") {
+    // Every retry fails, so the page reaches "Couldn't get the screen back" quickly.
+    after(1700, () => {
+      mockSource.failNext = "device_not_answering";
+      live.retry(id);
+    });
+    after(1900, () => {
+      mockSource.failNext = "device_not_answering";
+      live.retry(id);
+    });
+    after(2100, () => {
+      mockSource.failNext = "device_not_answering";
+      live.retry(id);
+    });
   }
+  if (liveParam === "asleep") after(1600, () => mockSource.players.get(`mock-${id}`)?.simulateSleep(true));
+  if (liveParam === "mouse") after(300, () => live.setMode(id, "mouse"));
+  // Stopped by the user: the remote's Stop, so the page keeps it stopped (closing the session alone would
+  // let the page start it again).
+  if (liveParam === "off") after(2200, () => [...document.querySelectorAll<HTMLButtonElement>(".controls button")].find((x) => x.textContent?.trim() === "Stop")?.click());
+  if (liveParam === "popped") after(1500, () => void live.popOut(id, { name: id === tablet ? "MatePad tablet" : "Pixel phone", kind: id === tablet ? "tablet" : "phone" }));
+  if (state === "two-popped") {
+    screen?.setTabletLink("connected");
+    after(400, () => void live.popOut(phone, { name: "Pixel phone", kind: "phone" }));
+    after(700, () => void live.popOut(tablet, { name: "MatePad tablet", kind: "tablet" }));
+  }
+  if (liveParam === "focus") after(1500, () => document.querySelector<HTMLCanvasElement>(".stage-obj canvas")?.focus());
+  if (state === "ringing") after(300, () => void api.ring(id));
+  if (state === "offline") after(100, () => api.toggleOnline(id));
+  if (state === "notify") after(1200, () => p2?.simulateNotificationKind(phone, "message"));
+  if (prompt === "files") after(500, () => p2?.simulateIncomingTransfer(phone, { ask: true, names: ["IMG_2041.jpg", "IMG_2042.jpg"] }));
+  if (prompt === "saved") after(500, () => p2?.simulateIncomingTransfer(phone, { names: ["IMG_2041.jpg", "IMG_2042.jpg"] }));
+  if (prompt === "link") after(500, () => p2?.simulateIncomingLink(phone));
+  if (prompt === "ring") after(500, () => p2?.simulateRingRequest(phone));
+  if (prompt === "pairreq") after(500, () => void api.set_pairing_open(true).then(() => api.simulateIncomingRequest("code")));
+  if (prompt === "failed") after(300, () => void api.send_files(tablet, ["C:\\Users\\you\\Videos\\Rules fail.mp4"]));
+  if (step === "progress" || step === "done") after(300, () => void api.send_files(phone, [step === "done" ? "C:\\Users\\you\\Pictures\\Dunes.jpg" : "C:\\Users\\you\\Videos\\Holiday in Porto.mp4"]));
+  if (step === "code") after(2200, () => void api.pair_with_nearby(fakeDeviceId("den")));
+  void inPage;
 }

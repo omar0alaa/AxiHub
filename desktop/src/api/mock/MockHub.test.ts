@@ -85,7 +85,7 @@ describe("pairing by confirmation code", () => {
     await vi.advanceTimersByTimeAsync(MOCK_TIMING.firstConnectMs);
     const online = (await hub.list_paired()).find((d) => d.id === DEN);
     expect(online).toMatchObject({ state: "online", path: "direct" });
-    expect(online?.capabilities.map((c) => c.id)).toEqual(["status", "clipboard", "notifications", "files", "link", "ring"]);
+    expect(online?.capabilities.map((c) => c.id)).toEqual(["status", "clipboard", "notifications", "files", "link", "ring", "sms", "calls", "media", "storage", "screen"]);
   });
 
   it("ends as declined when I say the codes do not match", async () => {
@@ -353,7 +353,7 @@ describe("contract additions of 2026-11-13", () => {
   it("shows this device's own status and capabilities", async () => {
     const me = await hub.get_self();
     expect(me.status).toMatchObject({ battery_percent: null, network: "ethernet" });
-    expect(me.capabilities.map((c) => c.id)).toEqual(["status", "clipboard", "notifications", "files", "link", "ring"]);
+    expect(me.capabilities.map((c) => c.id)).toEqual(["status", "clipboard", "notifications", "files", "link", "ring", "sms", "calls", "media", "storage", "screen"]);
     // A computer shows other devices' notifications; it is not a source of its own (deferred).
     expect(me.capabilities.find((c) => c.id === "notifications")?.roles).toEqual(["sink"]);
   });

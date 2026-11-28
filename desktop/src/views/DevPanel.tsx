@@ -1,10 +1,25 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { errorMessage } from "../api/contract";
 import type { ClipboardSnapshot, DevEvent } from "../api/shell";
 import { formatClock } from "../lib/format";
 import { useHubContext, useScreen } from "../state/hub";
-import { Button, Switch } from "../ui/primitives";
-import { Section } from "../ui/Section";
+import { useNav } from "../app/nav";
+import { FAKE_ADB_KEY } from "../live/players";
+import { Btn, Switch } from "../ui/controls";
+import { Icon } from "../ui/icons";
+
+function Section({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="card devcard">
+      <div className="card-h">
+        <h2>{title}</h2>
+        {aside ? <span style={{ marginLeft: "auto" }}>{aside}</span> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
 
 const MAX_EVENTS = 200;
 
@@ -16,6 +31,7 @@ const MAX_EVENTS = 200;
  */
 export function DevPanel() {
   const { shell } = useHubContext();
+  const { back } = useNav();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [events, setEvents] = useState<DevEvent[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -70,84 +86,86 @@ export function DevPanel() {
   };
 
   return (
-    <article className="page dev-page" aria-labelledby="dev-title">
-      <header className="page-head">
-        <h1 className="page-head__title" id="dev-title">
+    <section className="page mp dev-page" aria-labelledby="dev-title">
+      <div className="mp-wrap mp-wrap--narrow">
+      <header className="mp-head">
+        <div className="tt">
+        <button className="backlink" type="button" onClick={back}>
+          <Icon name="back" size={18} />
+          All devices
+        </button>
+        <h1 className="h-display" id="dev-title">
           Platform checks
         </h1>
-        <p className="page-head__text">
+        <p className="mp-sub">
           For development. Each check drives one of this computer&rsquo;s phase 2 pieces with test data, through the code the core will use. The core is not involved, so
           anything that would reach it reports &ldquo;not available yet&rdquo;.
         </p>
+        </div>
       </header>
 
       {available === false ? (
-        <p className="state-note" role="note">
+        <p className="empty" role="note">
           <strong>Not available here.</strong> These checks run in a debug build of the AxiHub app, not in a browser preview or a release build.
         </p>
       ) : null}
 
       <Section title="Clipboard">
-        <div className="setting">
-          <div className="setting__text">
-            <span className="setting__title">Listen to the clipboard</span>
-            <span className="setting__desc">Copy something in another program: each change is reported below. Content marked private by its source is reported as such and not read.</span>
+        <div className="srow sw-row">
+          <div className="lb">
+            <b>Listen to the clipboard</b>
+            <span>Copy something in another program: each change is reported below. Content marked private by its source is reported as such and not read.</span>
           </div>
-          <div className="setting__control">
-            <Switch
-              checked={watching}
-              disabled={!available || busy === "watch"}
-              label="Listen to the clipboard"
-              onChange={(on) => run("watch", async () => setWatching(await shell.devClipboardWatch(on)))}
-            />
+          <div className="ctl">
+            <Switch on={watching} disabled={!available || busy === "watch"} label="Listen to the clipboard" onChange={(on) => void run("watch", async () => setWatching(await shell.devClipboardWatch(on)))} />
           </div>
         </div>
         <div className="dev-row">
-          <Button size="sm" disabled={!available} busy={busy === "read"} onClick={() => run("read", async () => setSnapshot(await shell.devClipboardRead()))} data-dev="clip-read">
+          <Btn size="sm" disabled={!available} busy={busy === "read"} onClick={() => run("read", async () => setSnapshot(await shell.devClipboardRead()))} data-dev="clip-read">
             Read the clipboard now
-          </Button>
+          </Btn>
           {snapshot ? (
-            <span className="dev-out mono selectable" data-dev="clip-snapshot">
+            <span className="dev-out mono" data-dev="clip-snapshot">
               {snapshot.sensitive ? "private (not read)" : snapshot.own ? "written by AxiHub" : (snapshot.summary ?? snapshot.skipped ?? "nothing to sync")} · seq {snapshot.sequence} · {snapshot.formats.join(", ")}
             </span>
           ) : null}
         </div>
         <div className="dev-row">
-          <input className="input dev-input" value={applyText} onChange={(e) => setApplyText(e.target.value)} aria-label="Text to apply" data-dev="clip-text" />
-          <Button size="sm" disabled={!available} busy={busy === "apply"} onClick={() => run("apply", () => shell.devClipboardApplyText(applyText))} data-dev="clip-apply">
+          <input className="field dev-input" value={applyText} onChange={(e) => setApplyText(e.target.value)} aria-label="Text to apply" data-dev="clip-text" />
+          <Btn size="sm" disabled={!available} busy={busy === "apply"} onClick={() => run("apply", () => shell.devClipboardApplyText(applyText))} data-dev="clip-apply">
             Apply as received text
-          </Button>
-          <Button size="sm" disabled={!available} busy={busy === "image"} onClick={() => run("image", () => shell.devClipboardApplyImage())} data-dev="clip-image">
+          </Btn>
+          <Btn size="sm" disabled={!available} busy={busy === "image"} onClick={() => run("image", () => shell.devClipboardApplyImage())} data-dev="clip-image">
             Apply a test image
-          </Button>
+          </Btn>
         </div>
       </Section>
 
       <Section title="Notifications">
         <div className="dev-row">
-          <input className="input dev-input" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Title" data-dev="notify-title" />
-          <input className="input dev-input" value={text} onChange={(e) => setText(e.target.value)} aria-label="Text" data-dev="notify-text" />
+          <input className="field dev-input" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Title" data-dev="notify-title" />
+          <input className="field dev-input" value={text} onChange={(e) => setText(e.target.value)} aria-label="Text" data-dev="notify-text" />
         </div>
         <div className="dev-row">
           <label className="dev-check">
             <input type="checkbox" checked={withReply} onChange={(e) => setWithReply(e.target.checked)} /> With a reply box
           </label>
-          <Button size="sm" disabled={!available} busy={busy === "show"} onClick={() => run("show", async () => setLastKey(await shell.devNotifyShow(title, text, withReply)))} data-dev="notify-show">
+          <Btn size="sm" disabled={!available} busy={busy === "show"} onClick={() => run("show", async () => setLastKey(await shell.devNotifyShow(title, text, withReply)))} data-dev="notify-show">
             Show a test notification
-          </Button>
-          <Button size="sm" disabled={!available || !lastKey} busy={busy === "withdraw"} onClick={() => run("withdraw", () => (lastKey ? shell.devNotifyWithdraw(lastKey) : Promise.resolve()))} data-dev="notify-withdraw">
+          </Btn>
+          <Btn size="sm" disabled={!available || !lastKey} busy={busy === "withdraw"} onClick={() => run("withdraw", () => (lastKey ? shell.devNotifyWithdraw(lastKey) : Promise.resolve()))} data-dev="notify-withdraw">
             Withdraw it (dismissed elsewhere)
-          </Button>
+          </Btn>
         </div>
-        <p className="footnote">Reply, press a button or dismiss it in the system notification: what came back is listed below.</p>
+        <p className="cardnote">Reply, press a button or dismiss it in the system notification: what came back is listed below.</p>
       </Section>
 
       <Section title="Files">
         <div className="dev-row">
-          <Button size="sm" busy={busy === "pick"} onClick={() => run("pick", async () => setPicked(await shell.pickFiles("Pick files (developer panel)")))} data-dev="files-pick">
+          <Btn size="sm" busy={busy === "pick"} onClick={() => run("pick", async () => setPicked(await shell.pickFiles("Pick files (developer panel)")))} data-dev="files-pick">
             Open the file picker
-          </Button>
-          <Button
+          </Btn>
+          <Btn
             size="sm"
             disabled={!available || picked.length === 0}
             busy={busy === "reveal"}
@@ -155,68 +173,63 @@ export function DevPanel() {
             data-dev="files-reveal"
           >
             Show the first in its folder
-          </Button>
+          </Btn>
         </div>
         <dl className="facts">
-          <div className="fact">
-            <dt className="fact__label">Picked</dt>
-            <dd className="fact__value mono selectable dev-paths" data-dev="files-picked">
+            <dt>Picked</dt>
+            <dd className="mono dev-paths" data-dev="files-picked">
               {picked.length ? picked.join("\n") : "Nothing yet"}
             </dd>
-          </div>
-          <div className="fact">
-            <dt className="fact__label">Last drop</dt>
-            <dd className="fact__value mono selectable dev-paths" data-dev="files-dropped">
+            <dt>Last drop</dt>
+            <dd className="mono dev-paths" data-dev="files-dropped">
               {lastDrop.length ? lastDrop.join("\n") : "Drop files anywhere on this window"}
             </dd>
-          </div>
-          <div className="fact">
-            <dt className="fact__label">Receive folder</dt>
-            <dd className="fact__value">
-              <span className="mono selectable" data-dev="files-receive">
+            <dt>Receive folder</dt>
+            <dd>
+              <span className="mono" data-dev="files-receive">
                 {receiveDir ?? "Unknown here"}
               </span>
             </dd>
-          </div>
         </dl>
       </Section>
 
       <Section title="Ring">
         <div className="dev-row">
-          <Button size="sm" disabled={!available} busy={busy === "ring"} onClick={() => run("ring", async () => setRinging(await shell.devRing(!ringing)))} data-dev="ring-toggle">
+          <Btn size="sm" disabled={!available} busy={busy === "ring"} onClick={() => run("ring", async () => setRinging(await shell.devRing(!ringing)))} data-dev="ring-toggle">
             {ringing ? "Stop the sound" : "Play the ring sound"}
-          </Button>
+          </Btn>
           <span className="dev-out">{ringing ? "Playing in a loop" : "Silent"}</span>
         </div>
       </Section>
 
       <Section title="Link">
         <div className="dev-row">
-          <input className="input dev-input" value={link} onChange={(e) => setLink(e.target.value)} aria-label="Link" data-dev="link-text" />
-          <Button size="sm" busy={busy === "link"} onClick={() => run("link", () => shell.openLink(link))} data-dev="link-open">
+          <input className="field dev-input" value={link} onChange={(e) => setLink(e.target.value)} aria-label="Link" data-dev="link-text" />
+          <Btn size="sm" busy={busy === "link"} onClick={() => run("link", () => shell.openLink(link))} data-dev="link-open">
             Open in the browser
-          </Button>
+          </Btn>
         </div>
       </Section>
 
       <ScreenChecks available={!!available} note={note} />
 
-      <Section title="What happened" aside={<Button size="sm" variant="ghost" onClick={() => setEvents([])}>Clear</Button>}>
+      <Section title="What happened" aside={<Btn size="sm" kind="quiet" onClick={() => setEvents([])}>Clear</Btn>}>
         {events.length === 0 ? (
-          <p className="note">Nothing yet.</p>
+          <p className="sub">Nothing yet.</p>
         ) : (
-          <ol className="log dev-log" data-dev="events">
+          <ol className="dev-log" data-dev="events">
             {events.map((e, i) => (
-              <li key={`${e.time}-${i}`} className="log__line">
-                <span className="log__time">{formatClock(e.time, true)}</span>
-                <span className="log__level">{e.piece}</span>
-                <span className="log__msg selectable">{e.message}</span>
+              <li key={`${e.time}-${i}`} className="ln">
+                <time>{formatClock(e.time, true)}</time>
+                <span className="lv">{e.piece}</span>
+                <span>{e.message}</span>
               </li>
             ))}
           </ol>
         )}
       </Section>
-    </article>
+      </div>
+    </section>
   );
 }
 
@@ -225,8 +238,49 @@ export function DevPanel() {
  * in debug builds only). For trying the feature from a test copy of the app that is not paired with
  * the device. Uses the same Rust functions as the Screen view.
  */
+/**
+ * A device page for `axihub-fake-device` (debug builds): a fake adb server with one device that streams a
+ * looping H.264 file, to test live screens and pop-out windows without touching a real device. Start it with
+ * `axihub-fake-device --port <port> --serial <serial> --portrait <file>`.
+ */
+function FakeDevices() {
+  const { go } = useNav();
+  const [port, setPort] = useState("5099");
+  const [serial, setSerial] = useState("FAKE-PHONE");
+  const open = (kind: "phone" | "tablet") => {
+    const p = Number(port);
+    if (!Number.isInteger(p) || p <= 0 || p > 65535 || !serial.trim()) return;
+    try {
+      const map = JSON.parse(localStorage.getItem(FAKE_ADB_KEY) ?? "{}") as Record<string, number>;
+      map[serial.trim()] = p;
+      localStorage.setItem(FAKE_ADB_KEY, JSON.stringify(map));
+    } catch {
+      return;
+    }
+    go({ view: "device", id: `adb:${serial.trim()}`, kind });
+  };
+  return (
+    <div className="dev-row">
+      <label className="dev-out">
+        Fake device: adb port{" "}
+        <input className="input" style={{ width: 80 }} value={port} onChange={(e) => setPort(e.target.value)} aria-label="Fake device adb port" data-dev="fake-port" />
+      </label>
+      <label className="dev-out">
+        serial <input className="input" style={{ width: 130 }} value={serial} onChange={(e) => setSerial(e.target.value)} aria-label="Fake device serial" data-dev="fake-serial" />
+      </label>
+      <Btn size="sm" onClick={() => open("phone")} data-dev="fake-phone">
+        Open as a phone
+      </Btn>
+      <Btn size="sm" onClick={() => open("tablet")} data-dev="fake-tablet">
+        Open as a tablet
+      </Btn>
+    </div>
+  );
+}
+
 function ScreenChecks({ available, note }: { available: boolean; note: (piece: string, message: string) => void }) {
   const { screen } = useHubContext();
+  const { go } = useNav();
   const snapshot = useScreen((s) => s.snapshot);
   const [busy, setBusy] = useState<string | null>(null);
   const run = async (id: string, fn: () => Promise<unknown>) => {
@@ -250,38 +304,51 @@ function ScreenChecks({ available, note }: { available: boolean; note: (piece: s
           Tools: {tools} · adb: {adb}
         </span>
         {snapshot.tools.state === "missing" || snapshot.tools.state === "failed" ? (
-          <Button size="sm" onClick={() => run("fetch", () => screen.fetchTools())} data-dev="screen-fetch">
+          <Btn size="sm" onClick={() => run("fetch", () => screen.fetchTools())} data-dev="screen-fetch">
             Download the tools
-          </Button>
+          </Btn>
         ) : null}
       </div>
-      {snapshot.adb_devices.length === 0 ? <p className="note">No adb devices.</p> : null}
+      <div className="dev-row">
+        <Btn size="sm" disabled={!available} onClick={() => run("lab", () => invoke("dev_open_screen_lab"))} data-dev="screen-lab">
+          Open the screen lab (live screens in the app)
+        </Btn>
+      </div>
+      <FakeDevices />
+
+      {snapshot.adb_devices.length === 0 ? <p className="sub">No adb devices.</p> : null}
       {snapshot.adb_devices.map((d) => {
         const key = `adb:${d.serial}`;
         const session = snapshot.test_sessions[key];
         const other = session?.input_mode === "touch" ? "mouse" : "touch";
         return (
           <div key={d.serial} className="dev-row" data-dev={`screen-device-${d.serial}`}>
-            <span className="dev-out mono selectable">
+            <span className="dev-out mono">
               {d.label} · {d.serial} · {d.connection} · {d.state} · identity {d.identity.status}
               {d.matched ? ` · paired ${d.matched.slice(0, 10)} (${d.match_source})` : ""}
               {session ? ` · session ${session.phase}, ${session.input_mode}${session.window_open ? ", window open" : ""}` : ""}
             </span>
-            <Button size="sm" disabled={!available || d.state !== "online" || !!session} busy={busy === `start ${d.serial}`} onClick={() => run(`start ${d.serial}`, () => screen.start(key))} data-dev="screen-start">
+            <Btn size="sm" disabled={!available || d.state !== "online" || !!session} busy={busy === `start ${d.serial}`} onClick={() => run(`start ${d.serial}`, () => screen.start(key))} data-dev="screen-start">
               Mirror
-            </Button>
-            <Button size="sm" disabled={!available || !session} busy={busy === `switch ${d.serial}`} onClick={() => run(`switch ${d.serial}`, () => screen.setInputMode(key, other))} data-dev="screen-switch">
+            </Btn>
+            <Btn size="sm" disabled={!available || !session} busy={busy === `switch ${d.serial}`} onClick={() => run(`switch ${d.serial}`, () => screen.setInputMode(key, other))} data-dev="screen-switch">
               Switch to {other}
-            </Button>
-            <Button size="sm" disabled={!available || !session} busy={busy === `stop ${d.serial}`} onClick={() => run(`stop ${d.serial}`, () => screen.stop(key))} data-dev="screen-stop">
+            </Btn>
+            <Btn size="sm" disabled={!available || !session} busy={busy === `stop ${d.serial}`} onClick={() => run(`stop ${d.serial}`, () => screen.stop(key))} data-dev="screen-stop">
               Stop
-            </Button>
-            <Button size="sm" disabled={!available || d.state !== "online"} busy={busy === `worker ${d.serial}`} onClick={() => run(`worker ${d.serial}`, () => screen.workerCheck(key))} data-dev="screen-worker-check">
+            </Btn>
+            <Btn size="sm" kind="primary" disabled={!available || d.state !== "online"} onClick={() => go({ view: "device", id: key, kind: "phone" })} data-dev="screen-page-phone">
+              Open in a page (phone)
+            </Btn>
+            <Btn size="sm" kind="primary" disabled={!available || d.state !== "online"} onClick={() => go({ view: "device", id: key, kind: "tablet" })} data-dev="screen-page-tablet">
+              Open in a page (tablet)
+            </Btn>
+            <Btn size="sm" disabled={!available || d.state !== "online"} busy={busy === `worker ${d.serial}`} onClick={() => run(`worker ${d.serial}`, () => screen.workerCheck(key))} data-dev="screen-worker-check">
               Worker status
-            </Button>
-            <Button size="sm" disabled={!available || d.state !== "online"} busy={busy === `worker-start ${d.serial}`} onClick={() => run(`worker-start ${d.serial}`, () => screen.workerStart(key))} data-dev="screen-worker-start">
+            </Btn>
+            <Btn size="sm" disabled={!available || d.state !== "online"} busy={busy === `worker-start ${d.serial}`} onClick={() => run(`worker-start ${d.serial}`, () => screen.workerStart(key))} data-dev="screen-worker-start">
               Start worker
-            </Button>
+            </Btn>
           </div>
         );
       })}

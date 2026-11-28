@@ -19,6 +19,14 @@ export default defineConfig({
     // WebView2 (Windows) and WebKitGTK 2.40+ (current KDE distributions).
     target: ["es2022", "chrome110", "safari16"],
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
+    rollupOptions: {
+      // popout.html is a device's live screen in its own window; callwin.html the incoming-call window. The
+      // screen lab (screen-lab.html) ships only in debug builds; the dev server serves it anyway.
+      input:
+        process.env.TAURI_ENV_DEBUG === "true"
+          ? { main: "index.html", popout: "popout.html", callwin: "callwin.html", lab: "screen-lab.html" }
+          : { main: "index.html", popout: "popout.html", callwin: "callwin.html" },
+    },
   },
   test: {
     environment: "node",

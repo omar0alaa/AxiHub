@@ -10,3 +10,11 @@ pub fn play_loop(_wav: &'static [u8]) -> Result<(), RingError> {
 }
 
 pub fn stop() {}
+
+pub fn play_call_sound() -> Result<(), RingError> {
+    Err(Unsupported("The call sound").into())
+}
+
+pub fn quiet() -> bool {
+    false
+}

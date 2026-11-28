@@ -1,0 +1,17 @@
+/* AxiHub desktop: what plays (spec/phase3.md 4) and texts on the desk (8.2). Adjustments to phase3.css. */
+
+/* A session that cannot seek: the bar shows the position, takes no input. */
+.sl--fixed { cursor: default; }
+.sl:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+/* The play button and the rail's strip are buttons; their art fills its square. */
+.media .mnow .art, .msrow .art, .rmini .art { background-size: cover; background-position: center; }
+.msrow .ovt b { font-weight: 620; }
+.rmini .ovt b { font-weight: 620; }
+.rmini .ovt span { font-size: 13.5px; }
+
+/* A text on the desk is a person: a round avatar where a notification has its app's tile. */
+.dslip .app--av, .shelfrow .app--av { display: grid; place-items: center; font-weight: 650; letter-spacing: .01em; }
+.dstack--full .dslip .app--av, .dstack--compact .dslip .app--av { width: 32px; height: 32px; border-radius: 50%; }
+.dstack--compact .dslip .app--av { width: 28px; height: 28px; font-size: 11px; }
+.app--av .i { color: var(--ink-3); }

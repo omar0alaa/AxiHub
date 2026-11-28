@@ -38,6 +38,46 @@ export function formatClock(time: number, withSeconds = false): string {
   return `${hh}:${mm}:${String(d.getSeconds()).padStart(2, "0")}`;
 }
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function dayStart(t: number): number {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Whole days between two times by the calendar (0 today, 1 yesterday). */
+export function daysAgo(time: number, now: number = Date.now()): number {
+  return Math.round((dayStart(now) - dayStart(time)) / 86_400_000);
+}
+
+/** A day heading in a list (spec/phase3.md): "Today", "Yesterday", the weekday within a week, else the date. */
+export function dayHeading(time: number, now: number = Date.now()): string {
+  const n = daysAgo(time, now);
+  if (n <= 0) return "Today";
+  if (n === 1) return "Yesterday";
+  if (n < 7) return WEEKDAYS[new Date(time).getDay()]!;
+  return formatDate(time, now);
+}
+
+/** A row's time in a list: "21:45" today, "Yesterday", the weekday's first three letters, else the date. */
+export function listTime(time: number, now: number = Date.now()): string {
+  const n = daysAgo(time, now);
+  if (n <= 0) return formatClock(time);
+  if (n === 1) return "Yesterday";
+  if (n < 7) return WEEKDAYS[new Date(time).getDay()]!.slice(0, 3);
+  return formatDate(time, now);
+}
+
+/** A length of time as a call or a track shows it: "0:42", "3:07", "1:02:03". */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  const sec = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
 /** Short relative time: "just now", "4 min ago", "2 h ago", "yesterday", "3 days ago", then a date. */
 export function formatRelative(time: number, now: number = Date.now()): string {
   const diff = now - time;
