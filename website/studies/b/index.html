@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AxiHub · Study B, Shelves</title>
+  <meta name="description" content="Art-direction study B for the AxiHub website: the sentence is the layout, and the devices stand in it like words on a shelf.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/BricolageGrotesque-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="../shared/devices2d.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="mark" href="#top" aria-label="AxiHub, home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.6 19.4 12 12 19.4 4.6 12z"/><circle cx="12" cy="4.6" r="2.4" fill="currentColor" stroke="none"/><circle cx="19.4" cy="12" r="2.4" fill="currentColor" stroke="none"/><circle cx="12" cy="19.4" r="2.4" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12" r="2.4" fill="var(--wall)"/></svg>
+      AxiHub
+    </a>
+    <nav aria-label="Site">
+      <a href="#story">What it does</a>
+      <a href="#how">How it works</a>
+      <a href="https://github.com/omar0alaa/AxiHub">Source</a>
+    </nav>
+    <a class="btn btn--sm btn--primary" href="https://github.com/omar0alaa/AxiHub/releases">Download</a>
+  </header>
+
+  <main id="top">
+    <section class="story" id="story">
+      <div class="stick">
+        <h1 class="sr-only" id="s1-text">Copy on your PC, paste on your phone.</h1>
+        <div class="sentence" aria-hidden="true"></div>
+
+        <div class="under under--hero">
+          <p class="lede">AxiHub makes your Windows PC, Android phone and tablet work as one system, whoever made them. One clipboard, your notifications everywhere, files in one move. No account, no server, open source.</p>
+          <div class="actions">
+            <a class="btn btn--primary" href="https://github.com/omar0alaa/AxiHub/releases">Download for Windows and Android</a>
+            <a class="btn" href="https://github.com/omar0alaa/AxiHub">Read the source</a>
+          </div>
+        </div>
+        <div class="under under--s2">
+          <h2 class="sr-only">Your phone buzzes. Your tablet shows it.</h2>
+          <p class="lede">A notification on your phone shows up on your tablet and your PC. Reply to it or dismiss it from the PC, and search the history later, even while the phone is away.</p>
+          <p class="status"><i></i>In the 0.4.0 release</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="next" aria-label="Study note">
+      <p>Study B continues in the same way: the sentence rewrites itself for each feature, and the devices stand in it like words. Drop a file on the phone. Ring the phone from the tablet. Show the phone's screen on the PC.</p>
+    </section>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

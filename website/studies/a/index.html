@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AxiHub · Study A, The table</title>
+  <meta name="description" content="Art-direction study A for the AxiHub website: the site is the desk your devices stand on.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/BricolageGrotesque-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="mark" href="#top" aria-label="AxiHub, home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.6 19.4 12 12 19.4 4.6 12z"/><circle cx="12" cy="4.6" r="2.4" fill="currentColor" stroke="none"/><circle cx="19.4" cy="12" r="2.4" fill="currentColor" stroke="none"/><circle cx="12" cy="19.4" r="2.4" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12" r="2.4" fill="var(--wall)"/></svg>
+      AxiHub
+    </a>
+    <nav aria-label="Site">
+      <a href="#story">What it does</a>
+      <a href="#how">How it works</a>
+      <a href="https://github.com/omar0alaa/AxiHub">Source</a>
+    </nav>
+    <a class="btn btn--sm btn--primary" href="https://github.com/omar0alaa/AxiHub/releases">Download</a>
+  </header>
+
+  <main id="top">
+    <section class="story" id="story" aria-label="AxiHub on your desk">
+      <div class="stick">
+        <canvas id="gl" aria-hidden="true"></canvas>
+        <p class="sr-only" id="scene-text">An illustration of a desk with a desktop PC, an Android phone and a tablet standing on it. Each screen shows what AxiHub knows about that device: the phone at 64% battery with two new notifications, the tablet charging at 88%. As you scroll, an address copied on the PC rises out of its screen as a slip of paper, flies across the desk and lands on the phone's clipboard.</p>
+
+        <div class="hero">
+          <h1>Your devices, <br>working as one.</h1>
+          <p class="lede">AxiHub joins your Windows PC, Android phone and tablet into one system: one clipboard, your phone's notifications on every screen, files dropped from one to another. Whoever made them. No account, no server.</p>
+          <div class="actions">
+            <a class="btn btn--primary" href="https://github.com/omar0alaa/AxiHub/releases">Download for Windows and Android</a>
+            <a class="btn" href="https://github.com/omar0alaa/AxiHub">Read the source</a>
+          </div>
+          <p class="meta">Free and open source, Apache-2.0 · Early release 0.4.0, built in the open</p>
+        </div>
+
+        <div class="beat" data-beat="1">
+          <h2>Copy here. Paste there.</h2>
+          <p>Copy an address on your PC and it is already on your phone's clipboard when you reach for it. Text and pictures both. From the phone, one tap on a quick-settings tile sends a copy back.</p>
+          <p class="status"><i></i>In the 0.4.0 release</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="next" aria-label="Study note">
+      <p>Study A continues here in the full site: a notification travels from the phone to the tablet and the PC, a file is dropped onto the phone, the phone's screen wakes on the monitor, a call rings on the computer.</p>
+    </section>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AxiHub · Study C, Walls</title>
+  <meta name="description" content="Art-direction study C for the AxiHub website: each maker keeps its devices behind its own walls; AxiHub takes the walls down.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/BricolageGrotesque-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../shared/tokens.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="mark" href="#top" aria-label="AxiHub, home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.6 19.4 12 12 19.4 4.6 12z"/><circle cx="12" cy="4.6" r="2.4" fill="currentColor" stroke="none"/><circle cx="19.4" cy="12" r="2.4" fill="currentColor" stroke="none"/><circle cx="12" cy="19.4" r="2.4" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12" r="2.4" fill="var(--wall)"/></svg>
+      AxiHub
+    </a>
+    <nav aria-label="Site">
+      <a href="#story">What it does</a>
+      <a href="#how">How it works</a>
+      <a href="https://github.com/omar0alaa/AxiHub">Source</a>
+    </nav>
+    <a class="btn btn--sm btn--primary" href="https://github.com/omar0alaa/AxiHub/releases">Download</a>
+  </header>
+
+  <main id="top">
+    <section class="story" id="story" aria-label="Taking the walls down">
+      <div class="stick">
+        <canvas id="gl" aria-hidden="true"></canvas>
+        <p class="sr-only">An illustration seen from above: a PC, a phone and a tablet, each standing in its own walled enclosure, like three separate gardens. As you scroll, the walls sink into the floor, the three devices slide together onto one desk, and lines of light join each of them to the other two.</p>
+
+        <div class="labels" aria-hidden="true">
+          <span data-l="0"><b>Your PC</b>Windows</span>
+          <span data-l="1"><b>Your phone</b>Android, any brand</span>
+          <span data-l="2"><b>Your tablet</b>Another brand again</span>
+        </div>
+
+        <div class="hero">
+          <h1>Different makers. <br>One system.</h1>
+          <p class="lede">Apple, Samsung and Huawei each link their own devices, and stop at their own walls. AxiHub links yours, whoever made them: Windows and Android today, Linux next.</p>
+          <div class="actions">
+            <a class="btn btn--primary" href="https://github.com/omar0alaa/AxiHub/releases">Download for Windows and Android</a>
+            <a class="btn" href="https://github.com/omar0alaa/AxiHub">Read the source</a>
+          </div>
+        </div>
+
+        <div class="beat">
+          <h2>Pair once. After that, they find each other.</h2>
+          <p>Both screens show the same six digits; you confirm on each. From then on they connect to each other directly, encrypted. There is no account to make and no AxiHub server.</p>
+          <p class="status"><i></i>In the 0.4.0 release</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="next" aria-label="Study note">
+      <p>Study C continues on the open desk: once the walls are down, each feature is a thing passing between the devices. A copy, a notification, a file, a ringing phone, the phone's screen on the PC.</p>
+    </section>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

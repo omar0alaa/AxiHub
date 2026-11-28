@@ -1,0 +1,30 @@
+{
+  "_readme": "The one place for release facts and feature statuses. Edit a level or a note here and rebuild; every status chip on the page and the 3D captions read from this file. Levels: released, testing, planned.",
+  "release": "0.4.0",
+  "releasesUrl": "https://github.com/omar0alaa/AxiHub/releases",
+  "repoUrl": "https://github.com/omar0alaa/AxiHub",
+  "siteUrl": "https://axihub.openbit.space/",
+  "levels": {
+    "released": "In the {release} release",
+    "testing": "Built, in testing for the next release",
+    "planned": "Planned"
+  },
+  "features": {
+    "pairing":       { "level": "released" },
+    "clipboard":     { "level": "released" },
+    "notifications": { "level": "released" },
+    "files":         { "level": "released" },
+    "ring":          { "level": "released" },
+    "status":        { "level": "released" },
+    "screen":        { "level": "released", "note": "needs the phone's debugging option" },
+    "screen-basic":  { "level": "testing", "label": "Without the debugging option, and on the tablet" },
+    "sms":           { "level": "testing" },
+    "calls":         { "level": "testing" },
+    "media":         { "level": "testing" },
+    "browse":        { "level": "testing" },
+    "windows":       { "level": "released", "label": "Windows 11" },
+    "android":       { "level": "released", "label": "Android 10 and later" },
+    "linux":         { "level": "planned", "label": "Linux with KDE Plasma, next" },
+    "apple":         { "level": "planned", "label": "macOS and iOS, maybe later" }
+  }
+}

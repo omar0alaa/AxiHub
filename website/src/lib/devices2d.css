@@ -1,0 +1,22 @@
+/* Flat devices, as the app draws them (design/tabletop/css/desk.css). */
+.dv { position: relative; display: inline-block; flex: none; color: #F4F3EF; }
+.dv-body { position: absolute; inset: 0; transform-origin: 50% 100%; }
+.dv-part { position: absolute; display: block; }
+.dv-frame { box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 0 0 1px var(--rim, transparent); }
+.dv--phone .dv-frame, .dv--tablet .dv-frame { box-shadow: inset 0 0 0 1.5px var(--graphite-hi), 0 0 0 1px var(--rim, transparent); }
+.dv-btn { box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+.dv-tower { box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), 0 0 0 1px var(--rim, transparent); }
+.dv-led { background: #E8EAED; opacity: .85; }
+.dv-vent { background: repeating-linear-gradient(0deg, rgba(255,255,255,.07) 0 1px, transparent 1px 5px); }
+.dv-neck, .dv-foot { box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 0 0 1px var(--rim, transparent); }
+.dv-base { box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 0 0 1px var(--rim, transparent); }
+.dv-screen { overflow: hidden; background: #0C0D0F; box-shadow: inset 0 0 0 1px #000; }
+.dv-screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; letter-spacing: normal; font-variation-settings: normal; font-kerning: normal; }
+.dv-punch { background: #000; box-shadow: inset 0 0 0 1px #1c1d20; z-index: 2; }
+.dv-shadow { position: absolute; left: 50%; bottom: 0; width: 0; height: 0; pointer-events: none; }
+.dv-shadow i, .dv-shadow b { position: absolute; left: 0; top: 0; border-radius: 50%; transform: translate(-50%, -50%); }
+.dv-shadow i { width: var(--shw, 100px); height: var(--shh, 8px); background: radial-gradient(closest-side, var(--contact), transparent); }
+.dv-shadow b { width: calc(var(--shw, 100px) * 1.35); height: calc(var(--shh, 8px) * 3.2); background: radial-gradient(closest-side, var(--ambient), transparent); }
+:root { --contact: rgba(28, 26, 22, .30); --ambient: rgba(28, 26, 22, .14); --rim: transparent; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --contact: rgba(0,0,0,.62); --ambient: rgba(0,0,0,.36); --rim: rgba(255,255,255,.16); } }
+:root[data-theme="dark"] { --contact: rgba(0,0,0,.62); --ambient: rgba(0,0,0,.36); --rim: rgba(255,255,255,.16); }

@@ -1,0 +1,56 @@
+.story { position: relative; height: 320vh; }
+.stick { --type: clamp(58px, min(13vw, 20.5vh), 260px); --top: clamp(88px, 13vh, 140px); position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }
+
+/* The sentence: set at poster scale; each line stands on its own shelf. */
+.sentence {
+  position: absolute; left: var(--gutter); right: var(--gutter); top: var(--top);
+  height: calc(var(--type) * 2.6);
+  font-size: var(--type);
+  font-weight: 720; letter-spacing: -.05em; line-height: 1.22;
+  font-variation-settings: "opsz" 96;
+}
+.tok { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform, opacity; }
+.tok.word { line-height: 1; }
+.shelf { position: absolute; left: calc(var(--gutter) * -1); width: 100vw; top: 0; height: .2em; will-change: transform; transform-origin: 0 0; }
+.shelf i { position: absolute; inset: 0; background: var(--desk); }
+.shelf i::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--desk-lip); }
+.shelf i::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: .05em; background: var(--desk-edge); }
+.slip {
+  position: absolute; left: 0; top: 0; z-index: 5;
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center;
+  width: 300px; padding: 12px 16px 12px 12px; border-radius: 12px;
+  background: var(--paper); color: var(--ink); box-shadow: var(--pop);
+  font-size: 15px; line-height: 1.35; letter-spacing: 0; font-weight: 400;
+  will-change: transform, opacity; opacity: 0; pointer-events: none;
+}
+.slip .av { grid-row: span 2; width: 36px; height: 36px; border-radius: 50%; background: var(--paper-3); color: var(--ink-2); display: grid; place-items: center; font-weight: 650; font-size: 14px; letter-spacing: -.02em; }
+.slip .ic { grid-row: span 2; width: 36px; height: 36px; border-radius: 10px; background: var(--paper-2); color: var(--ink-2); display: grid; place-items: center; }
+.slip small { color: var(--ink-2); font-size: 13px; }
+.slip b { font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.under {
+  position: absolute; left: var(--gutter); right: var(--gutter); top: calc(var(--top) + var(--type) * 2.44 + clamp(28px, 4vh, 48px));
+  display: grid; grid-template-columns: minmax(0, 32em) auto; justify-content: space-between; gap: 24px 48px; align-items: start;
+  will-change: transform, opacity;
+}
+.under .lede { margin: 0; font-size: clamp(17px, 1.3vw, 21px); line-height: 1.5; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+/* On wide screens the hero's words stand on the shelves, at the right end, like placards. */
+.under--hero.on-shelf { top: var(--top) !important; bottom: auto; display: block; height: 0; }
+.on-shelf .lede { position: absolute; right: 0; top: var(--b1); width: min(25em, 30vw); transform: translateY(calc(-100% - .9em)); font-size: clamp(17px, 1.25vw, 20px); }
+.on-shelf .actions { position: absolute; right: 0; top: var(--b2); transform: translateY(calc(-100% - 22px)); }
+.under--s2 { opacity: 0; grid-template-columns: minmax(0, 34em) auto; }
+.under--s2 .status { margin: 0; }
+
+.next { min-height: 60vh; display: grid; place-items: center; padding: 120px var(--gutter); background: var(--desk); }
+.next p { max-width: 38em; font-size: 20px; margin: 0; color: var(--ink-2); }
+
+@media (max-width: 900px) {
+  .under { grid-template-columns: 1fr; right: var(--gutter); }
+}
+@media (max-width: 640px) {
+  .stick { --type: clamp(44px, 20vw, 96px); --top: 80px; }
+  .sentence { line-height: 1.32; }
+  .under .lede { font-size: 16.5px; }
+  .actions .btn:last-child { display: none; }
+}

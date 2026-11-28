@@ -1,0 +1,9 @@
+node_modules/
+dist/
+shots/
+studies/shots/
+.taste-skill/
+.vercel/
+
+.vercel
+.env*

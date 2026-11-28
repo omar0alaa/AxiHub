@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AxiHub: your devices, working as one</title>
+  <meta name="description" content="AxiHub makes a Windows PC, an Android phone and a tablet work as one system, whoever made them: a shared clipboard, notifications on every screen, files in one move and the phone's screen on the PC. Peer to peer, no account, open source.">
+  <link rel="canonical" href="{{siteUrl}}">
+  <meta name="theme-color" content="#EDECE8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111112" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="AxiHub">
+  <meta property="og:title" content="AxiHub: different makers, one system">
+  <meta property="og:description" content="A shared clipboard, notifications on every screen, files in one move and the phone's screen on your PC, across Windows and Android. No account, no server, open source.">
+  <meta property="og:url" content="{{siteUrl}}">
+  <meta property="og:image" content="{{siteUrl}}og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A desktop PC, a phone and a tablet standing together on a desk, joined by lines of light.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="preload" href="/fonts/BricolageGrotesque-normal-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    // Before first paint: theme choice and the switch from the no-script page to the scripted one.
+    (function () {
+      var d = document.documentElement;
+      d.classList.remove('no-js'); d.classList.add('js');
+      try { var t = localStorage.getItem('axihub-theme'); if (t === 'light' || t === 'dark') d.dataset.theme = t; } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/src/styles/site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+
+  <header class="bar" id="bar">
+    <a class="mark" href="#top" aria-label="AxiHub, back to the top">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.6 19.4 12 12 19.4 4.6 12z"/><circle cx="12" cy="4.6" r="2.4" fill="currentColor" stroke="none"/><circle cx="19.4" cy="12" r="2.4" fill="currentColor" stroke="none"/><circle cx="12" cy="19.4" r="2.4" fill="currentColor" stroke="none"/><circle cx="4.6" cy="12" r="2.4" class="hollow"/></svg>
+      <span>AxiHub</span>
+    </a>
+    <nav aria-label="On this page">
+      <a href="#pair">What it does</a>
+      <a href="#how">How it works</a>
+      <a href="#download">Download</a>
+      <a href="{{repoUrl}}">Source</a>
+    </nav>
+    <button class="theme" type="button" aria-label="Switch to dark mode" data-theme-toggle>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="sun" d="M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/><path class="moon" d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+    </button>
+    <a class="btn btn--primary btn--sm" href="#download">Download</a>
+  </header>
+
+  <main id="main">
+    <div class="story" id="story">
+      <div class="stage" aria-hidden="true">
+        <div class="flat" data-flat></div>
+        <canvas class="gl" data-gl></canvas>
+        <div class="tags" data-tags></div>
+      </div>
+
+      <section class="ch ch--hero" id="top" data-scene="walls" aria-labelledby="h-hero">
+        <div class="copy">
+          <h1 id="h-hero">Different makers. <br>One system.</h1>
+          <p class="lede">Apple, Samsung and Huawei each link their own devices, and stop at their own walls. AxiHub links yours, whoever made them: one clipboard, your phone's notifications on every screen, files in one move, the phone's screen on your PC.</p>
+          <div class="actions">
+            <a class="btn btn--primary" href="#download">Download for Windows and Android</a>
+            <a class="btn" href="{{repoUrl}}">Read the source</a>
+          </div>
+          <p class="meta">Windows and Android today, Linux next. Free and open source, version {{release}}.</p>
+          <p class="sr-only">In the picture: a PC, a phone and a tablet, each standing in its own walled enclosure, the way each maker keeps its features inside its own products. As you scroll, the walls sink into the desk and the three devices slide together.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="pair" data-scene="pair" aria-labelledby="h-pair">
+        <div class="copy">
+          <h2 id="h-pair">Pair once, <br>with a code.</h2>
+          <p>Both screens show the same six digits and you confirm on each, or the phone scans a QR code from the PC. From then on your devices find each other on your network and connect directly, encrypted. There is no account and nothing to sign in to.</p>
+          <!--status:pairing-->
+          <p class="sr-only">In the picture: the PC asks "Does Phone show this code?" and shows 416 902; the phone shows the same digits. Once confirmed, lines of light join each device to the others.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="clipboard" data-scene="clipboard" aria-labelledby="h-clipboard">
+        <div class="copy">
+          <h2 id="h-clipboard">Copy here. <br>Paste there.</h2>
+          <p>Copy an address on your PC and it is on your phone's clipboard a moment later, text or a picture. Android does not let apps read the clipboard in the background, so from the phone you send a copy back with one tap on a quick-settings tile or from the share menu.</p>
+          <!--status:clipboard-->
+          <p class="sr-only">In the picture: "14 Harbour Lane, flat 3" is copied on the PC, lifts out of its screen as a slip of paper, crosses the desk and lands on the phone's clipboard.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="notifications" data-scene="notifications" aria-labelledby="h-notifications">
+        <div class="copy">
+          <h2 id="h-notifications">Your phone buzzes. <br>Every screen knows.</h2>
+          <p>Notifications from your phone appear on your PC and your tablet. Reply or dismiss from the PC, and search the history later, even while the phone is in another room or switched off. Noisy apps can be muted one by one.</p>
+          <!--status:notifications-->
+          <p class="sr-only">In the picture: a message from Maya Okafor arrives on the phone, which buzzes; copies of it fly to the tablet, which shows it on its screen, and to the PC, which shows AxiHub's notification with Reply and Open.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="files" data-scene="files" aria-labelledby="h-files">
+        <div class="copy">
+          <h2 id="h-files">Drop a file <br>on your phone.</h2>
+          <p>Drag a file onto a device and it lands in that device's Downloads, with a notification that opens it. Links go the same way. On the phone, share anything to AxiHub to send it back.</p>
+          <!--status:files-->
+          <p class="sr-only">In the picture: a photo, "Harbour at dusk.jpg", is carried over the desk; the phone lifts and says "Release to send"; the photo drops into its screen, which counts up to 100% and says "Sent".</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="glance" data-scene="glance" aria-labelledby="h-glance">
+        <div class="copy">
+          <h2 id="h-glance">Every device <br>at a glance.</h2>
+          <p>Each device shows the others what matters: awake or asleep, battery, network, unread notifications. Phone lost in the sofa? Ring it from the PC. It rings loud, even on silent.</p>
+          <!--status:ring-->
+          <p class="sr-only">In the picture: the phone's screen says "Ringing, loud even on silent" and the phone rocks on its stand.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch ch--big" id="screen" data-scene="screen" aria-labelledby="h-screen">
+        <div class="copy">
+          <h2 id="h-screen">Your phone's screen, <br>on your PC.</h2>
+          <p>Open the phone on your PC and its screen comes up live. Tap, type and scroll with your mouse and keyboard, and switch between touch and mouse. Today this needs the phone's debugging option: Wireless debugging in its Developer options, or a USB cable. A way without it, which also lets your tablet show the phone, is built and being tested.</p>
+          <!--status:screen-->
+          <!--status:screen-basic-->
+          <p class="sr-only">In the picture: the camera moves in to the PC's monitor, where AxiHub shows the phone's screen large, beside its controls. A pointer opens the Notes app and scrolls through it, and the phone on the desk shows the same thing at the same moment.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="sms" data-scene="sms" aria-labelledby="h-sms">
+        <div class="copy">
+          <h2 id="h-sms">Texts, <br>on the big screen.</h2>
+          <p>Read and answer your phone's text messages on the PC or the tablet, with the whole history on each. Messages still go out through the phone, so sending needs it nearby and awake.</p>
+          <!--status:sms-->
+          <p class="sr-only">In the picture: the PC shows AxiHub's Messages page with a conversation with Maya Okafor; a new text arrives and your reply goes out through the phone.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="calls" data-scene="calls" aria-labelledby="h-calls">
+        <div class="copy">
+          <h2 id="h-calls">Take the call <br>at your desk.</h2>
+          <p>When the phone rings, the PC shows who is calling. On Windows, answer and talk through the PC's headset over Bluetooth, or move the call back to the phone. A tablet can show and silence calls, but Android does not let it carry the sound.</p>
+          <!--status:calls-->
+          <p class="sr-only">In the picture: the phone rocks with an incoming call from Maya Okafor; on the PC, a small call window offers Decline, Silence and Answer.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="media" data-scene="media" aria-labelledby="h-media">
+        <div class="copy">
+          <h2 id="h-media">Pause the music <br>from anywhere.</h2>
+          <p>See what is playing on any of your devices and control it from the others: play, pause, skip, seek and volume.</p>
+          <!--status:media-->
+          <p class="sr-only">In the picture: the PC shows "Playing on Phone", the song Low Tide by The Harbour Lights, with its controls; the phone's screen shows the same song.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="browse" data-scene="browse" aria-labelledby="h-browse">
+        <div class="copy">
+          <h2 id="h-browse">Look through <br>the phone's photos.</h2>
+          <p>Browse another device's folders from the one in front of you, copy what you need, or drop files into a folder. Nothing is deleted, renamed or moved from afar.</p>
+          <!--status:browse-->
+          <p class="sr-only">In the picture: the PC shows the phone's Camera folder as a grid of photos; three are selected and copied to the PC.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="privacy" data-scene="privacy" aria-labelledby="h-privacy">
+        <div class="copy">
+          <h2 id="h-privacy">Your devices talk <br>to each other. <br>Not to us.</h2>
+          <p>There is no AxiHub server, no account and no tracking. Each device makes its own key and connects to the others directly, encrypted end to end. When two of them cannot reach each other directly, a relay passes the encrypted traffic on without being able to read it, and you can turn relays off. <a href="#how">How it works</a></p>
+          <p class="sr-only">In the picture: the three devices on the desk, joined by lines of light that carry small pulses between them and nowhere else.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+
+      <section class="ch" id="devices" data-scene="devices" aria-labelledby="h-devices">
+        <div class="copy">
+          <h2 id="h-devices">Windows and Android today. <br>Linux next.</h2>
+          <ul class="platforms">
+            <li><!--chip:windows--> PCs, the desktop app.</li>
+            <li><!--chip:android--> phones and tablets on 64-bit ARM, including Huawei tablets on HarmonyOS 4. No Google services needed.</li>
+            <li><!--chip:linux--> The desktop app is written to build there and has not been run on it yet.</li>
+            <li><!--chip:apple--> The protocol assumes no operating system, so they can join without a rewrite.</li>
+          </ul>
+          <p class="sr-only">In the picture: a laptop appears at the end of the desk, drawn only as an outline: Linux, not there yet.</p>
+        </div>
+        <div class="win" aria-hidden="true"></div>
+      </section>
+    </div>
+
+    <section class="sec how" id="how" aria-labelledby="h-how">
+      <h2 class="poster" id="h-how">How it works.</h2>
+      <div class="how-grid">
+        <p class="statement">One small core, written in Rust, runs on every device. Every device is an equal peer: no main computer, no companion phone, no server in the middle.</p>
+        <dl class="facts">
+          <div><dt>Paired by you</dt><dd>Both screens show the same six-digit code and you confirm on each, or one device shows a QR code that the other scans. A code works once and expires after two minutes. A device you have not paired can only ask to pair, and only while pairing is open.</dd></div>
+          <div><dt>Direct and encrypted</dt><dd>Each device creates a key pair on first run; its public key is its identity. Devices find each other on your network and connect over QUIC, which is always encrypted (TLS 1.3), with both ends proving who they are. Networking is built on iroh.</dd></div>
+          <div><dt>No account, no AxiHub server</dt><dd>Nothing to sign up for and no telemetry. What you sync goes from one of your devices to another. Each device keeps its own notification history, with the text encrypted on disk.</dd></div>
+          <div><dt>What others can see</dt><dd>On your network, each device announces its name, type and key so the others can find it. Away from home, when a direct connection fails, traffic passes through public relays run by n0, the company behind iroh: they see which keys talk and how much, never the content. "Local network only" in Settings turns relays off.</dd></div>
+          <div><dt>Capabilities, switched per device</dt><dd>Each device says what it can do (clipboard, notifications, files and so on). Any of them can be switched off for any device, and the core enforces it both ways.</dd></div>
+          <div><dt>Honest about the gaps</dt><dd>AxiHub is early. Nothing has had an independent security review yet, the protocol is not frozen, the Windows installer is not code-signed and the APK uses a preview key. <a href="{{repoUrl}}/blob/main/SECURITY.md">The security page</a> lists every known gap.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="sec download" id="download" aria-labelledby="h-download">
+      <h2 class="poster" id="h-download">Get it.</h2>
+      <p class="statement">Install AxiHub on at least two devices, for example your Windows PC and your Android phone. Both come from the project's Releases page on GitHub.</p>
+      <p class="aside">The pictures on this page show AxiHub's new interface, which comes with the next release; version {{release}} has the earlier one.</p>
+      <div class="dl">
+        <article class="dl-col" aria-labelledby="h-win">
+          <div class="dl-dev" data-dev="pc" aria-hidden="true"></div>
+          <h3 id="h-win">Windows</h3>
+          <a class="btn btn--primary btn--lg" href="{{releasesUrl}}">Windows installer</a>
+          <ul class="notes">
+            <li>Used on Windows 11 so far.</li>
+            <li>The installer is not code-signed yet, so SmartScreen says it does not recognise the app. Choose <b>More info</b>, then <b>Run anyway</b>, and only for an installer downloaded from the project's own Releases page.</li>
+            <li>On first start, Windows Firewall asks whether AxiHub may use the network. Allow it on private networks, or your other devices cannot find the PC.</li>
+            <li>Closing the window keeps AxiHub running in the system tray; quit it from the tray icon.</li>
+            <li>To show a phone's screen, AxiHub downloads the screen tools (about 11 MB) the first time you ask, and checks them against a fixed checksum.</li>
+          </ul>
+        </article>
+        <article class="dl-col" aria-labelledby="h-and">
+          <div class="dl-dev" data-dev="phone" aria-hidden="true"></div>
+          <h3 id="h-and">Android</h3>
+          <a class="btn btn--primary btn--lg" href="{{releasesUrl}}">Android APK</a>
+          <ul class="notes">
+            <li>Android 10 or later on a 64-bit ARM phone or tablet. No Google Play services needed, so Huawei tablets on HarmonyOS 4 work too; HarmonyOS 5 cannot run Android apps.</li>
+            <li>Installing from a file means allowing your browser or file manager to install unknown apps. Play Protect may warn about an app it has not seen.</li>
+            <li><b>Let AxiHub run in the background.</b> Many brands freeze background apps, and a frozen AxiHub cannot answer your other devices. The setup screen walks you through notification access, battery optimisation and your brand's own settings; <a href="https://dontkillmyapp.com">Don't kill my app!</a> explains them brand by brand.</li>
+            <li>On Android 13 and later, notification access for apps installed from a file is blocked at first: open AxiHub's App info, choose <b>Allow restricted settings</b>, then grant it. The app leads you there.</li>
+            <li>The APK is signed with a preview key. If a later release uses a different key, you will need to uninstall, reinstall and pair again.</li>
+          </ul>
+        </article>
+      </div>
+      <div class="first">
+        <h3>The first five minutes</h3>
+        <ol>
+          <li><span>Put both devices on the same network.</span></li>
+          <li><span>On the phone, open AxiHub and finish the setup screen.</span></li>
+          <li><span>On the PC, open <b>Add a device</b>, pick the phone, check that both show the same six digits and confirm on both.</span></li>
+          <li><span>Copy some text on the PC and paste it on the phone.</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="sec source" id="source" aria-labelledby="h-source">
+      <h2 class="poster" id="h-source">Built in the open.</h2>
+      <div class="src-grid">
+        <p class="statement">AxiHub is free software under the Apache License 2.0, made by one person, one phase at a time. The code, the design documents and the roadmap are all on GitHub.</p>
+        <div class="src-help">
+          <h3>Where help counts most</h3>
+          <ul>
+            <li><b>Testing on devices I do not own,</b> above all Android brands other than OnePlus and Huawei, which each freeze background apps their own way.</li>
+            <li><b>Linux,</b> starting with KDE Plasma: building the desktop app there and writing the clipboard, notification and ring pieces.</li>
+            <li><b>Review of pairing and encryption.</b> Nothing has had an outside review yet.</li>
+          </ul>
+          <p>Bug reports and code are welcome too; open an issue before anything large. Report security problems privately, as the security page explains.</p>
+          <div class="actions">
+            <a class="btn btn--primary" href="{{repoUrl}}">AxiHub on GitHub</a>
+            <a class="btn" href="{{repoUrl}}/blob/main/CONTRIBUTING.md">How to contribute</a>
+          </div>
+          <p class="thanks">AxiHub stands on other people's work, among them scrcpy for Android screens, iroh for connections, Tauri, React, UniFFI and Jetpack Compose.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p class="wordmark" aria-hidden="true">AxiHub</p>
+    <div class="foot-row">
+      <p>AxiHub is an <a href="https://openbit.space">openbit.space</a> project.</p>
+      <p>Apache License 2.0 · <a href="{{repoUrl}}">Source</a> · <a href="{{releasesUrl}}">Releases</a> · <a href="{{repoUrl}}/blob/main/SECURITY.md">Security</a></p>
+      <p>This site has no cookies, no trackers and no third-party requests.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
