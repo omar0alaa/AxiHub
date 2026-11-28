@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AxiHub.PhoneLine: the identity package ("package with external location", also called a sparse
+  package) that gives AxiHub's calls helper the package identity Windows.ApplicationModel.Calls
+  requires. It contains only this manifest and three logos; the programs stay where AxiHub's own
+  installer put them. Registering the package names that folder (the external location), and an
+  exe there whose embedded manifest carries a matching <msix> element runs with this identity.
+
+  build-package.ps1 fills in the two placeholders:
+    __PUBLISHER__  must equal the Subject of the certificate the .msix is signed with (and the
+                   publisher in the exes' embedded manifests). A plain CN such as "CN=AxiHub Dev"
+                   for a Developer Mode registration. Never the unsigned-package OID form: spike
+                   S5 saw Windows refuse to start an exe whose embedded manifest names such a
+                   publisher (SideBySide event 87).
+    __VERSION__    four-part version; a registered version cannot be registered again, so it must
+                   go up with every change.
+
+  Capabilities and the phone-call extension follow what spike S5 proved with a sparse package
+  (Allowed / RegisterApp / ConnectAsync / a Bluetooth phone line, build 26200), which in turn
+  follows Phone Link and Sefirah:
+    phoneCall                     PhoneCall (answer, end, audio routing) and the phone-call
+                                  privacy setting.
+    phoneLineTransportManagement  PhoneLineTransportDevice (restricted: fine for sideloading;
+                                  a Store submission would have to justify it).
+    runFullTrust, unvirtualizedResources, mediumIL + win32App
+                                  what Microsoft's identity-package template requires so the
+                                  program behaves as an ordinary desktop program.
+    bluetooth, radios             declared by Phone Link and Sefirah; kept as the spike had them.
+  Not declared: phoneCallSystem (the spike showed it is not needed), phoneCallHistory (the line
+  watcher worked without it).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:uap13="http://schemas.microsoft.com/appx/manifest/uap/windows10/13"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 uap13 rescap">
+
+  <Identity
+    Name="AxiHub.PhoneLine"
+    Publisher="__PUBLISHER__"
+    Version="__VERSION__"
+    ProcessorArchitecture="neutral" />
+
+  <Properties>
+    <DisplayName>AxiHub calls</DisplayName>
+    <PublisherDisplayName>AxiHub</PublisherDisplayName>
+    <Logo>phoneline-assets\StoreLogo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Dependencies>
+    <!-- PhoneCall and DialWithResultAsync need CallsPhoneContract 6 (build 20348); Windows 11 starts at 22000. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <!-- The helper the desktop app starts; it owns the phone line. -->
+    <Application Id="PhoneLineHost" Executable="axihub-phoneline-host.exe"
+                 uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        DisplayName="AxiHub calls"
+        Description="Takes your phone's calls on this computer over Bluetooth"
+        BackgroundColor="transparent"
+        Square150x150Logo="phoneline-assets\Square150x150Logo.png"
+        Square44x44Logo="phoneline-assets\Square44x44Logo.png"
+        AppListEntry="none" />
+      <Extensions>
+        <!-- Declared by Phone Link and Sefirah. Windows started the spike's program through it when a
+             call began; the helper exits at once when started that way (see axihub-phoneline-host.rs). -->
+        <uap13:Extension Category="windows.phoneCallActivation" />
+      </Extensions>
+    </Application>
+    <!-- The command-line tool, for testing by hand. Release installs may leave it out. -->
+    <Application Id="PhoneLineCli" Executable="axihub-phoneline.exe"
+                 uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        DisplayName="AxiHub calls (command line)"
+        Description="Command-line tool for AxiHub calls"
+        BackgroundColor="transparent"
+        Square150x150Logo="phoneline-assets\Square150x150Logo.png"
+        Square44x44Logo="phoneline-assets\Square44x44Logo.png"
+        AppListEntry="none" />
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <uap:Capability Name="phoneCall" />
+    <rescap:Capability Name="phoneLineTransportManagement" />
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <DeviceCapability Name="bluetooth" />
+    <DeviceCapability Name="radios" />
+  </Capabilities>
+</Package>

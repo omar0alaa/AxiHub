@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Embedded into axihub-phoneline-host.exe and axihub-phoneline.exe by build-package.ps1 (mt.exe).
+     It names the AxiHub.PhoneLine identity package, so the exe runs with that package's identity
+     when it is started from the package's external location and the package is registered.
+     Without the registration the exe starts normally, without identity (seen in spike S5 with a
+     plain-CN publisher). publisher, packageName and applicationId must equal the package
+     manifest's Publisher, Name and Application Id exactly. -->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="__VERSION__" name="__ASSEMBLY__" />
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="__PUBLISHER__"
+        packageName="AxiHub.PhoneLine"
+        applicationId="__APPID__" />
+</assembly>
