@@ -18,6 +18,9 @@
 //!   `max_image_bytes`. The sender also refuses content above its own limit.
 //! - Received content is never announced onwards: every device sends its own copies to every
 //!   device directly.
+//! - Per device (0.6.0): the last content sent to or received from each device is kept for this
+//!   run (`get_last_clipboard_for`) and reported with `clipboard_exchanged` and an activity
+//!   entry (`clipboard_sent` / `clipboard_received`, with the kind and size, never the text).
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -128,6 +131,8 @@ struct ClipInner {
     /// Content this device can hand out by hash (images and long text), newest last.
     files: VecDeque<(String, PathBuf)>,
     outbox: HashMap<EndpointId, watch::Sender<Option<Value>>>,
+    /// The last content exchanged with each device, either way (`get_last_clipboard_for`).
+    per_device: HashMap<EndpointId, ClipboardRecord>,
 }
 
 pub(crate) struct ClipState {
@@ -299,6 +304,22 @@ impl Inner {
         self.clip.inner.lock().unwrap().last.clone()
     }
 
+    /// The most recent content exchanged with one device, either way (this run only).
+    pub fn get_last_clipboard_for(&self, device_id: &str) -> Result<Option<ClipboardRecord>> {
+        let id = crate::conn::parse_id(device_id)?;
+        Ok(self.clip.inner.lock().unwrap().per_device.get(&id).cloned())
+    }
+
+    /// Remembers content exchanged with a device and reports it (`clipboard_exchanged`, activity).
+    fn clipboard_exchanged(&self, peer: EndpointId, direction: ClipboardDirection, c: &ClipboardContent) {
+        let rec = ClipboardRecord { device: peer.to_string(), direction, content: c.clone(), time: now_ms() };
+        self.clip.inner.lock().unwrap().per_device.insert(peer, rec.clone());
+        self.ev.emit(HubEvent::ClipboardExchanged(rec));
+        let kind = if direction == ClipboardDirection::Sent { "clipboard_sent" } else { "clipboard_received" };
+        let what = if c.kind == ClipboardKind::Text { "text" } else { "image" };
+        self.record_activity(kind, Some(&peer), &[("kind", what.to_string()), ("size", c.size.to_string())]);
+    }
+
     fn clipboard_send_to(self: &Arc<Self>, peers: &[EndpointId], c: &ClipboardContent, hash: &str) {
         let seq = {
             let mut inner = self.clip.inner.lock().unwrap();
@@ -306,6 +327,9 @@ impl Inner {
             inner.last = Some(c.clone());
             inner.seq
         };
+        for p in peers {
+            self.clipboard_exchanged(*p, ClipboardDirection::Sent, c);
+        }
         let inline = c.kind == ClipboardKind::Text && c.text.as_ref().is_some_and(|t| t.len() <= INLINE_TEXT_MAX);
         let body = UpdateBody {
             seq,
@@ -447,6 +471,7 @@ impl Inner {
             }
         }
         self.ev.info(format!("[clipboard] received {} ({} bytes) from {}", if b.kind == ClipboardKind::Text { "text" } else { "an image" }, content.size, short(&from)));
+        self.clipboard_exchanged(from, ClipboardDirection::Received, &content);
         self.ev.emit(HubEvent::ClipboardReceived(ClipboardReceived { from: from.to_string(), content, apply }));
     }
 

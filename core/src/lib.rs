@@ -1,6 +1,7 @@
 //! AxiHub core: identity, local discovery, pairing, the connection manager, the hello and
 //! capability exchange, settings and logs (phase 1), and the phase 2 capabilities: clipboard,
-//! notifications with history, files and links, and ring.
+//! notifications with history, files and links, and ring, and the phase 3 ones (core 0.6.0): SMS
+//! with history, calls, media, network health, the per-device clipboard and the activity record.
 //!
 //! Two front doors over one implementation and one set of types (`types`):
 //! - `Hub`: the async Rust API, for the desktop shell and the CLI.
@@ -10,6 +11,9 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod activity;
+mod browse;
+mod calls;
 pub mod caps;
 mod clipboard;
 mod conn;
@@ -18,24 +22,31 @@ mod error;
 mod events;
 pub mod ffi;
 pub mod files;
+mod health;
 mod history;
 mod hub;
 mod link_ring;
+mod media;
 mod net;
 mod notifications;
 mod pairing;
 mod protocol;
+mod screen;
+mod sms;
 pub mod status;
 mod storage;
 mod streams;
+mod synced;
 mod time;
 pub mod types;
 
 pub use error::{CoreError, Result};
 pub use ffi::{AxiHub, HubListener, core_version};
 pub use discovery::{DiscoveryStatus, SelfCheck};
+pub use browse::{DirStorageProvider, StorageProvider};
 pub use files::{DirTransferWriter, FileAccessError, TransferItemObserver, TransferSource, TransferWriter};
-pub use hub::{Hub, StartOptions};
+pub use screen::{ScreenPacketSink, ScreenSourceHandler};
+pub use hub::{Hub, StartOptions, Timing};
 pub use iroh_mdns_address_lookup::MdnsStats;
 pub use status::{NoStatusProvider, StatusProvider, SystemStatusProvider};
 #[cfg(windows)]

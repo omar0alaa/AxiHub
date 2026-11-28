@@ -36,6 +36,7 @@ async fn start(dir: &str, name: &str, service: &str, status: Arc<TestStatus>) ->
     let mut cfg = HubConfig::new(dir, DeviceType::Desktop);
     cfg.default_device_name = name.into();
     cfg.log_level = LogLevel::Debug;
+    cfg.model = format!("{name} model");
     let opts = StartOptions {
         secret_store: Some(Arc::new(PlainFileSecretStore::new(dir))),
         status_provider: Some(status),
@@ -106,8 +107,14 @@ async fn two_hubs_pair_connect_restart_and_unpair() {
         battery_percent: Some(55),
         charging: Some(true),
         network: Some(NetworkKind::Wifi),
+        wifi_name: Some("Home network".into()),
     })));
-    let status_b = Arc::new(TestStatus(Mutex::new(LocalStatus { battery_percent: None, charging: None, network: Some(NetworkKind::Ethernet) })));
+    let status_b = Arc::new(TestStatus(Mutex::new(LocalStatus {
+        battery_percent: None,
+        charging: None,
+        network: Some(NetworkKind::Ethernet),
+        wifi_name: None,
+    })));
 
     let mut a = start(&dir_a, "Hub A", &service, status_a.clone()).await;
     let b = start(&dir_b, "Hub B", &service, status_b.clone()).await;
@@ -158,6 +165,8 @@ async fn two_hubs_pair_connect_restart_and_unpair() {
     assert_eq!(b.session_count(&ida), 1, "tie-break leaves one session on B");
     let b_on_a = device(&a, &idb).unwrap();
     assert_eq!(b_on_a.platform, Some(Platform::current()));
+    assert_eq!(b_on_a.model.as_deref(), Some("Hub B model"), "the model travels in the hello");
+    assert_eq!(a.get_self().model.as_deref(), Some("Hub A model"));
     assert!(b_on_a.capabilities.iter().any(|c| c.id == "status" && c.has_role(CapabilityRole::Source)));
     assert_eq!(b_on_a.path, Some(PathKind::Direct));
     assert!(b_on_a.rtt_ms.is_some() && b_on_a.last_seen.is_some());
@@ -170,7 +179,9 @@ async fn two_hubs_pair_connect_restart_and_unpair() {
 
     // ---- 3. Status ----
     wait_for("B sees A's status", T, || {
-        device(&b, &ida).and_then(|d| d.status).is_some_and(|s| s.battery_percent == Some(55) && s.charging == Some(true))
+        device(&b, &ida).and_then(|d| d.status).is_some_and(|s| {
+            s.battery_percent == Some(55) && s.charging == Some(true) && s.wifi_name.as_deref() == Some("Home network")
+        })
     })
     .await;
     wait_for("A sees B's status", T, || {

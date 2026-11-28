@@ -31,11 +31,19 @@
 //! them (dismissed `no_history` items; everything of an `off` app), so a sink that was away when
 //! the user changed a mode still ends up without what it must not keep. A mode change is also sent
 //! live as `notifications.policy`. The collection name makes the same messages and storage serve
-//! SMS in phase 4.
+//! SMS and the call log (`synced.rs`).
 //!
 //! **Retention.** Each device deletes items whose last change (post or dismissal) is older than
 //! its `history_days`, hourly and when the setting changes; a source serves backfill only within
 //! its own retention.
+//!
+//! **Phase 3 (0.6.0, capability version 2).** A sink can list a source's apps and change their
+//! modes from afar: data-stream requests `notifications.apps {}` (answer `{apps}`) and
+//! `notifications.set_mode {app_id, mode}` (refused unless the source's
+//! `allow_remote_app_modes`). A 0.4.0 source refuses both as unsupported. A source sends
+//! `notifications.apps_changed {}` when an app appears or a mode changes. And a notification of
+//! a phone's messaging or dialler app is not presented on a device that exchanges `sms` or
+//! `calls` with that phone (it shows the message or call itself).
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -64,8 +72,8 @@ use crate::{
     types::*,
 };
 
-/// The history collection of this capability. SMS (phase 4) uses `"sms"` with the same store and
-/// backfill messages.
+/// The history collection of this capability. SMS (`"sms"`) and the call log (`"calls"`) use the same store and
+/// backfill messages (`synced.rs`).
 pub const COLLECTION: &str = "notifications";
 pub const MAX_KEY: usize = 512;
 pub const MAX_APP_ID: usize = 256;
@@ -129,7 +137,8 @@ pub(crate) fn is_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn cut(s: &str, max: usize) -> String {
+/// `s` cut to at most `max` bytes, at a character boundary.
+pub(crate) fn cut(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
     }
@@ -200,6 +209,7 @@ pub(crate) fn from_wire(source: &str, w: &WireItem) -> Record {
         active: w.state == NotificationState::Active,
         keep: w.keep,
         icon: w.icon.clone().filter(|h| is_hash(h)),
+        flags: 0,
         body: Some(serde_json::to_vec(&body).unwrap_or_default()),
     }
 }
@@ -327,7 +337,7 @@ pub(crate) struct Outgoing {
 }
 
 pub(crate) struct NotifState {
-    pub store: HistoryStore,
+    pub store: Arc<HistoryStore>,
     pub icon_dir: PathBuf,
     backfilling: Mutex<HashSet<EndpointId>>,
     fetching: Mutex<HashSet<String>>,
@@ -335,7 +345,7 @@ pub(crate) struct NotifState {
 }
 
 impl NotifState {
-    pub fn new(store: HistoryStore, icon_dir: PathBuf) -> (Self, mpsc::UnboundedReceiver<Outgoing>) {
+    pub fn new(store: Arc<HistoryStore>, icon_dir: PathBuf) -> (Self, mpsc::UnboundedReceiver<Outgoing>) {
         let (out, rx) = mpsc::unbounded_channel();
         (
             NotifState { store, icon_dir, backfilling: Mutex::new(HashSet::new()), fetching: Mutex::new(HashSet::new()), out },
@@ -377,15 +387,35 @@ fn storage(e: anyhow::Error) -> CoreError {
     CoreError::Storage(format!("history: {e:#}"))
 }
 
+/// A failed request to a source: refused (`failed`, for example an older core that does not
+/// know the request) or lost (`unreachable`).
+fn remote_error(e: anyhow::Error) -> CoreError {
+    match e.downcast_ref::<streams::Refused>() {
+        Some(r) if r.0.starts_with("unsupported request") => {
+            CoreError::Failed("that device runs an older AxiHub version that cannot do this".into())
+        }
+        Some(r) => CoreError::Failed(r.0.clone()),
+        None => CoreError::Unreachable(format!("{e:#}")),
+    }
+}
+
+/// Whether a notification is the phone's own copy of a message or call this device shows
+/// itself (the SMS and calls duplicate rule): its app is the phone's messaging or dialler app.
+pub(crate) fn is_phone_duplicate(app_id: &str, sms_app: Option<&str>, dialer_app: Option<&str>) -> bool {
+    sms_app == Some(app_id) || dialer_app == Some(app_id)
+}
+
 impl Inner {
-    fn notif_send(&self, targets: Vec<Arc<Session>>, ty: &'static str, body: Value) {
+    /// Queues a control message for some sessions; queued messages go out in order (shared by the
+    /// capabilities that need ordering: notifications, SMS, calls).
+    pub(crate) fn queue_send(&self, targets: Vec<Arc<Session>>, ty: &'static str, body: Value) {
         if !targets.is_empty() {
             let _ = self.notif.out.send(Outgoing { targets, ty, body });
         }
     }
 
     fn notif_broadcast(&self, ty: &'static str, body: Value) {
-        self.notif_send(self.sessions_for(NOTIFICATIONS, CapabilityRole::Source), ty, body);
+        self.queue_send(self.sessions_for(NOTIFICATIONS, CapabilityRole::Source), ty, body);
     }
 
     fn history_cutoff(&self) -> u64 {
@@ -437,7 +467,11 @@ impl Inner {
         let store = &self.notif.store;
         let now = now_ms();
         let app_name = if p.app_name.trim().is_empty() { p.app_id.clone() } else { cut(&p.app_name, MAX_APP_ID) };
+        let new_app = store.group(COLLECTION, &p.app_id).map_err(storage)?.is_none_or(|g| g.name != app_name);
         store.touch_group(COLLECTION, &p.app_id, &app_name, now, "sync").map_err(storage)?;
+        if new_app {
+            self.notification_apps_changed();
+        }
         let mode = self.app_mode(&p.app_id).map_err(storage)?;
         if mode == NotificationAppMode::Off {
             return Ok(());
@@ -471,6 +505,7 @@ impl Inner {
             active: true,
             keep: mode == NotificationAppMode::Sync,
             icon,
+            flags: 0,
             body: Some(serde_json::to_vec(&body).unwrap_or_default()),
         };
         store.put(COLLECTION, &rec).map_err(storage)?;
@@ -555,7 +590,70 @@ impl Inner {
         self.ev.info(format!("[notifications] app '{app_id}' is now {}", mode.as_str()));
         let policy = self.policy_map().map_err(storage)?;
         self.notif_broadcast(msg::NOTIF_POLICY, json!({ "apps": policy }));
+        self.notification_apps_changed();
         Ok(())
+    }
+
+    /// This device's app list or a mode changed: its own views and every sink reload
+    /// (`remote_notification_apps_changed`).
+    fn notification_apps_changed(&self) {
+        self.notif_broadcast(msg::NOTIF_APPS_CHANGED, json!({}));
+        self.ev.emit(HubEvent::RemoteNotificationAppsChanged(SourceRef { source: self.id_hex() }));
+    }
+
+    // ---------- a source's apps, from another device ----------
+
+    /// Asks a notification source for its apps and their modes.
+    pub async fn list_remote_notification_apps(&self, source: &str) -> Result<Vec<NotificationApp>> {
+        let id = parse_id(source)?;
+        if id == self.id {
+            return self.list_notification_apps();
+        }
+        let s = self.session_for(source, NOTIFICATIONS, CapabilityRole::Sink)?;
+        let f = streams::fetch(&s, msg::NOTIF_APPS, json!({})).await.map_err(remote_error)?;
+        let apps: Vec<NotificationApp> = serde_json::from_value(f.head.get("apps").cloned().unwrap_or_default())
+            .map_err(|e| CoreError::Failed(format!("the source sent a bad app list: {e}")))?;
+        Ok(apps)
+    }
+
+    /// Asks a notification source to change an app's mode, as if set there. Refused when the
+    /// source does not allow it (`allow_remote_app_modes`).
+    pub async fn set_remote_notification_app_mode(&self, source: &str, app_id: &str, mode: NotificationAppMode) -> Result<()> {
+        let id = parse_id(source)?;
+        if id == self.id {
+            return self.set_notification_app_mode(app_id, mode);
+        }
+        if app_id.trim().is_empty() || app_id.len() > MAX_APP_ID {
+            return Err(CoreError::invalid(format!("app_id must be 1 to {MAX_APP_ID} bytes")));
+        }
+        let s = self.session_for(source, NOTIFICATIONS, CapabilityRole::Sink)?;
+        streams::fetch(&s, msg::NOTIF_SET_MODE, json!({ "app_id": app_id, "mode": mode })).await.map_err(remote_error)?;
+        self.ev.info(format!("[notifications] asked {} to set '{app_id}' to {}", short(&id), mode.as_str()));
+        Ok(())
+    }
+
+    /// Answers `notifications.apps`: this source's apps and modes.
+    pub async fn serve_notification_apps(&self, s: &Session, a: &mut Answer) -> anyhow::Result<()> {
+        if !self.cap_allowed(&s.peer, NOTIFICATIONS, CapabilityRole::Source) {
+            bail!("notifications are not shared with this device");
+        }
+        let apps = self.list_notification_apps().map_err(|e| anyhow::anyhow!("{e}"))?;
+        a.ok(json!({ "apps": apps })).await
+    }
+
+    /// Answers `notifications.set_mode`: applies it as if set here, unless refused.
+    pub async fn serve_notification_set_mode(&self, s: &Session, req: &Envelope, a: &mut Answer) -> anyhow::Result<()> {
+        if !self.cap_allowed(&s.peer, NOTIFICATIONS, CapabilityRole::Source) {
+            bail!("notifications are not shared with this device");
+        }
+        if !self.features.lock().unwrap().notifications().allow_remote_app_modes {
+            bail!("this device does not allow other devices to change its apps' modes");
+        }
+        let app_id = req.str("app_id");
+        let mode = NotificationAppMode::parse(req.str("mode")).context("unknown mode")?;
+        self.set_notification_app_mode(app_id, mode).map_err(|e| anyhow::anyhow!("{e}"))?;
+        self.ev.info(format!("[notifications] {} set '{app_id}' to {}", short(&s.peer), mode.as_str()));
+        a.ok(json!({})).await
     }
 
     // ---------- sink commands ----------
@@ -642,7 +740,7 @@ impl Inner {
         }
         store.add_pending(COLLECTION, &src, key, now).map_err(storage)?;
         match self.session_for(source, NOTIFICATIONS, CapabilityRole::Sink) {
-            Ok(s) => self.notif_send(vec![s], msg::NOTIF_DISMISS, json!({ "key": key })),
+            Ok(s) => self.queue_send(vec![s], msg::NOTIF_DISMISS, json!({ "key": key })),
             Err(_) => self.ev.info(format!("[notifications] {} is away; the dismissal is delivered when it is back", short(&id))),
         }
         Ok(())
@@ -733,6 +831,10 @@ impl Inner {
             }
             Err(e) => self.ev.warn(format!("[notifications] pruning the history failed: {e:#}")),
         }
+        // The other collections of the same store, and the activity record.
+        self.prune_activity();
+        self.prune_sms();
+        self.prune_own_tombstones(&crate::calls::SPEC);
     }
 
     pub async fn run_history_pruner(self: Arc<Self>) {
@@ -746,7 +848,7 @@ impl Inner {
 
     pub async fn notification_message(self: &Arc<Self>, s: &Arc<Session>, m: Envelope) {
         let tag = short(&s.peer);
-        let from_source = matches!(m.ty.as_str(), msg::NOTIF_POSTED | msg::NOTIF_REMOVED | msg::NOTIF_POLICY);
+        let from_source = matches!(m.ty.as_str(), msg::NOTIF_POSTED | msg::NOTIF_REMOVED | msg::NOTIF_POLICY | msg::NOTIF_APPS_CHANGED);
         let my_role = if from_source { CapabilityRole::Sink } else { CapabilityRole::Source };
         if !self.cap_allowed(&s.peer, NOTIFICATIONS, my_role) {
             self.ev.debug(format!("[notifications] ignored {} from {tag} (not allowed)", m.ty));
@@ -756,6 +858,10 @@ impl Inner {
             msg::NOTIF_POSTED => self.on_posted(s, m.body).await,
             msg::NOTIF_REMOVED => self.on_removed(s, &m),
             msg::NOTIF_POLICY => self.on_policy(s, &m),
+            msg::NOTIF_APPS_CHANGED => {
+                self.ev.emit(HubEvent::RemoteNotificationAppsChanged(SourceRef { source: s.peer.to_string() }));
+                Ok(())
+            }
             msg::NOTIF_DISMISS => self.on_dismiss_request(s, &m),
             msg::NOTIF_ACTION => {
                 let key = m.str("key").to_string();
@@ -814,10 +920,15 @@ impl Inner {
         Ok(())
     }
 
-    /// Emits `notification_changed`, deciding `present` for the shell.
+    /// Emits `notification_changed`, deciding `present` for the shell. A notification of the
+    /// phone's messaging or dialler app is not presented by a device that shows that phone's
+    /// messages or calls itself.
     fn emit_changed(&self, item: NotificationItem, is_new: bool, backfill: bool, stored: bool) {
         let s = self.features.lock().unwrap().notifications();
-        let present = is_new && !backfill && s.show_from_others && !s.silent_devices.contains(&item.source);
+        let mut present = is_new && !backfill && s.show_from_others && !s.silent_devices.contains(&item.source);
+        if present && let Ok(src) = item.source.parse::<EndpointId>() {
+            present = !is_phone_duplicate(&item.app_id, self.sms_app_of(&src).as_deref(), self.calls_dialer_of(&src).as_deref());
+        }
         self.ev.emit(HubEvent::NotificationChanged(NotificationChanged { item, is_new, backfill, stored, present }));
     }
 
@@ -913,7 +1024,7 @@ impl Inner {
             Some(rec) if !rec.active => removed_body(&rec),
             _ => json!({ "key": key, "seq": 0 }),
         };
-        self.notif_send(vec![s.clone()], msg::NOTIF_REMOVED, body);
+        self.queue_send(vec![s.clone()], msg::NOTIF_REMOVED, body);
         Ok(())
     }
 
@@ -963,7 +1074,7 @@ impl Inner {
         match self.notif.store.pending(COLLECTION, &src) {
             Ok(list) => {
                 for (key, _) in list {
-                    self.notif_send(vec![s.clone()], msg::NOTIF_DISMISS, json!({ "key": key }));
+                    self.queue_send(vec![s.clone()], msg::NOTIF_DISMISS, json!({ "key": key }));
                 }
             }
             Err(e) => self.ev.warn(format!("[notifications] reading pending dismissals failed: {e:#}")),
@@ -1047,8 +1158,11 @@ impl Inner {
 
     pub async fn serve_history(&self, s: &Session, req: &Envelope, a: &mut Answer) -> anyhow::Result<()> {
         let collection = req.str("collection");
-        if collection != COLLECTION {
-            bail!("unknown collection '{collection}'");
+        match collection {
+            COLLECTION => {}
+            crate::sms::COLLECTION => return self.serve_synced(s, &crate::sms::SPEC, req, a).await,
+            crate::calls::COLLECTION => return self.serve_synced(s, &crate::calls::SPEC, req, a).await,
+            _ => bail!("unknown collection '{collection}'"),
         }
         if !self.cap_allowed(&s.peer, NOTIFICATIONS, CapabilityRole::Source) {
             bail!("notifications are not shared with this device");
@@ -1237,6 +1351,16 @@ mod tests {
         let mut active = wire("a", 2, "still showing");
         active.time = 1000;
         assert!(matches!(apply_received(&s, SRC, &active, 5000).unwrap(), Applied::Stored { .. }));
+    }
+
+    #[test]
+    fn the_phones_messaging_and_dialler_notifications_are_duplicates() {
+        // Only when this device exchanges sms/calls with that phone does it know the apps
+        // (`sms_app_of` / `calls_dialer_of` return None otherwise), so nothing is hidden then.
+        assert!(is_phone_duplicate("com.messages", Some("com.messages"), None));
+        assert!(is_phone_duplicate("com.dialer", Some("com.messages"), Some("com.dialer")));
+        assert!(!is_phone_duplicate("com.chat", Some("com.messages"), Some("com.dialer")));
+        assert!(!is_phone_duplicate("com.messages", None, None), "sms not exchanged: presented as before");
     }
 
     #[test]

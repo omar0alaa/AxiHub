@@ -21,6 +21,13 @@
 //!   it hands over.
 //! - **Reading.** Desktop shells send paths (`send_files`); Android, whose shared items are
 //!   content URIs, sends through a `TransferSource` callback (`send_streams`).
+//! - **Storage** (0.6.0, `browse.rs`). `storage_fetch` makes an incoming transfer this device
+//!   starts (`origin: storage`): no offer; its items are pulled with `storage.get {root, path,
+//!   offset}` instead of `files.get`, with the same progress, resume and cancel, and no
+//!   `files.done`. `send_files_to` is an ordinary offer with a `target {root, dir}`: the receiver
+//!   checks it (storage shared with the sender, a writable root, an existing folder) and writes
+//!   through its storage provider, which keeps only each file's name and never replaces a file;
+//!   otherwise it declines.
 
 use std::{
     collections::HashMap,
@@ -348,11 +355,21 @@ enum Origin {
     Stream(Arc<dyn TransferSource>, Option<Arc<dyn TransferItemObserver>>),
 }
 
+/// Where the items of a `storage_fetch` are on the serving device.
+#[derive(Clone)]
+struct Pull {
+    root: String,
+    /// One path per item.
+    paths: Vec<String>,
+}
+
 struct Entry {
     t: Transfer,
     peer: EndpointId,
     origin: Option<Origin>,
     writer: Option<Arc<dyn TransferWriter>>,
+    /// A copy from another device's storage (`storage_fetch`): pulled with `storage.get`.
+    pull: Option<Pull>,
     /// Bytes done per item.
     done: Vec<u64>,
     cancel: Arc<Notify>,
@@ -387,6 +404,15 @@ impl FilesState {
 struct OfferBody {
     transfer: String,
     items: Vec<TransferItem>,
+    /// `send_files_to`: the folder of the receiver's storage to write into (0.6.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<OfferTarget>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+struct OfferTarget {
+    root: String,
+    dir: String,
 }
 
 fn new_id() -> String {
@@ -446,9 +472,10 @@ impl Inner {
 
     /// Changes a transfer under the lock and emits it. Returns the result of `f`.
     fn with_transfer<R>(&self, id: &str, f: impl FnOnce(&mut Entry) -> R) -> Option<R> {
-        let (r, t) = {
+        let (r, t, finished) = {
             let mut all = self.files.transfers.lock().unwrap();
             let e = all.get_mut(id)?;
+            let before = e.emitted.0;
             let r = f(e);
             e.t.bytes_done = e.bytes_done().min(e.t.bytes_total);
             // Emit once per real change. Callers also touch a transfer without changing it
@@ -465,10 +492,25 @@ impl Inner {
             } else {
                 None
             };
-            (r, t)
+            // Done or failed just now: one activity entry.
+            let finished = (state != before && matches!(state, TransferState::Done | TransferState::Failed)).then(|| (e.t.clone(), e.peer));
+            (r, t, finished)
         };
         if let Some(t) = t {
             self.emit_transfer(&t);
+        }
+        if let Some((t, peer)) = finished {
+            let kind = match (t.state, t.direction) {
+                (TransferState::Failed, _) => "files_failed",
+                (_, TransferDirection::Outgoing) => "files_sent",
+                (_, TransferDirection::Incoming) => "files_received",
+            };
+            let detail = [
+                ("count", t.items.len().to_string()),
+                ("bytes", t.bytes_total.to_string()),
+                ("first_name", t.items.first().map(|i| i.name.clone()).unwrap_or_default()),
+            ];
+            self.record_activity(kind, Some(&peer), &detail);
         }
         Some(r)
     }
@@ -503,6 +545,7 @@ impl Inner {
             peer,
             origin: None,
             writer: None,
+            pull: None,
             done: vec![0; n],
             cancel: Arc::new(Notify::new()),
             emitted,
@@ -521,7 +564,56 @@ impl Inner {
     pub async fn send_files(&self, device_id: &str, paths: &[String]) -> Result<Transfer> {
         let s = self.session_for(device_id, FILES, CapabilityRole::Source)?;
         let (items, files) = expand(paths)?;
-        self.start_offer(&s, items, Origin::Paths(files)).await
+        self.start_offer(&s, items, Origin::Paths(files), None).await
+    }
+
+    /// Offers files and folders into a folder of the other device's storage. The receiver checks
+    /// the folder (its root must be writable) and stores them there under new names.
+    pub async fn send_files_to(&self, device_id: &str, paths: &[String], root: &str, dir_path: &str) -> Result<Transfer> {
+        crate::browse::check_root(root).map_err(|e| CoreError::invalid(e.to_string()))?;
+        crate::browse::check_path(dir_path).map_err(|e| CoreError::invalid(e.to_string()))?;
+        self.session_for(device_id, crate::caps::STORAGE, CapabilityRole::Sink)?;
+        let s = self.session_for(device_id, FILES, CapabilityRole::Source)?;
+        let (items, files) = expand(paths)?;
+        // The receiver keeps only each file's own name in that folder.
+        let target = OfferTarget { root: root.to_string(), dir: dir_path.to_string() };
+        self.start_offer(&s, items, Origin::Paths(files), Some(target)).await
+    }
+
+    /// Starts an incoming transfer of files found on the other device's storage
+    /// (`storage_fetch`). `dest`: write into that folder; `None`: the usual writer.
+    pub(crate) fn start_pull(self: &Arc<Self>, s: &Arc<Session>, root: &str, found: Vec<crate::browse::Found>, dest: Option<PathBuf>) -> Result<Transfer> {
+        let items: Vec<TransferItem> = found
+            .iter()
+            .map(|f| TransferItem { name: sanitize_relative(&f.name), size: f.size, mime: f.mime.clone().or_else(|| guess_mime(&f.name)) })
+            .collect();
+        let t = Transfer {
+            id: new_id(),
+            peer: s.peer.to_string(),
+            direction: TransferDirection::Incoming,
+            bytes_total: items.iter().map(|i| i.size).fold(0u64, u64::saturating_add),
+            items,
+            bytes_done: 0,
+            state: TransferState::Transferring,
+            error: None,
+            saved_paths: vec![],
+            started_at: now_ms(),
+            origin: TransferOrigin::Storage,
+        };
+        let writer: Arc<dyn TransferWriter> = match dest {
+            Some(d) => Arc::new(DirTransferWriter::new(d)),
+            None => self.files.writer.read().unwrap().clone().unwrap_or_else(|| {
+                let dir = PathBuf::from(self.features.lock().unwrap().files().receive_dir);
+                Arc::new(DirTransferWriter::new(dir))
+            }),
+        };
+        let mut e = self.new_entry(t.clone(), s.peer);
+        e.writer = Some(writer);
+        e.pull = Some(Pull { root: root.to_string(), paths: found.into_iter().map(|f| f.path).collect() });
+        self.insert_transfer(e);
+        self.ev.info(format!("[storage] copying {} file(s), {} bytes, from {} (transfer {})", t.items.len(), t.bytes_total, short(&s.peer), t.id));
+        self.spawn_receiver(&t.id);
+        Ok(t)
     }
 
     pub async fn send_streams(
@@ -539,10 +631,10 @@ impl Inner {
             .into_iter()
             .map(|i| TransferItem { mime: i.mime.or_else(|| guess_mime(&i.name)), name: sanitize_relative(&i.name), size: i.size })
             .collect();
-        self.start_offer(&s, items, Origin::Stream(source, observer)).await
+        self.start_offer(&s, items, Origin::Stream(source, observer), None).await
     }
 
-    async fn start_offer(&self, s: &Arc<Session>, items: Vec<TransferItem>, origin: Origin) -> Result<Transfer> {
+    async fn start_offer(&self, s: &Arc<Session>, items: Vec<TransferItem>, origin: Origin, target: Option<OfferTarget>) -> Result<Transfer> {
         let t = Transfer {
             id: new_id(),
             peer: s.peer.to_string(),
@@ -554,11 +646,12 @@ impl Inner {
             error: None,
             saved_paths: vec![],
             started_at: now_ms(),
+            origin: TransferOrigin::Send,
         };
         let mut e = self.new_entry(t.clone(), s.peer);
         e.origin = Some(origin);
         self.insert_transfer(e);
-        let body = serde_json::to_value(OfferBody { transfer: t.id.clone(), items: t.items.clone() }).unwrap_or_default();
+        let body = serde_json::to_value(OfferBody { transfer: t.id.clone(), items: t.items.clone(), target }).unwrap_or_default();
         if let Err(e) = s.send(msg::FILES_OFFER, body).await {
             self.fail_transfer(&t.id, format!("could not send the offer: {e:#}"));
             return Err(CoreError::Unreachable(format!("{e:#}")));
@@ -580,7 +673,8 @@ impl Inner {
             if e.t.direction != TransferDirection::Incoming || e.t.state != TransferState::Offered {
                 return Err(CoreError::invalid("only an offered incoming transfer can be accepted"));
             }
-            let writer = self.files.writer.read().unwrap().clone().unwrap_or_else(|| {
+            // An offer into a folder of this device's storage came with its own writer.
+            let writer = e.writer.clone().or_else(|| self.files.writer.read().unwrap().clone()).unwrap_or_else(|| {
                 let dir = PathBuf::from(self.features.lock().unwrap().files().receive_dir);
                 let w = DirTransferWriter::new(dir);
                 w.sweep();
@@ -689,8 +783,13 @@ impl Inner {
         self.features.lock().unwrap().files()
     }
 
-    pub fn update_file_settings(&self, patch: &FileSettingsPatch) -> Result<FileSettings> {
-        self.features.lock().unwrap().update_files(patch).map_err(CoreError::InvalidArgument)
+    pub fn update_file_settings(self: &Arc<Self>, patch: &FileSettingsPatch) -> Result<FileSettings> {
+        let s = self.features.lock().unwrap().update_files(patch).map_err(CoreError::InvalidArgument)?;
+        if patch.receive_dir.is_some() {
+            // The built-in storage provider serves the receive folder by default.
+            self.storage_settings_changed();
+        }
+        Ok(s)
     }
 
     // ---------- control messages ----------
@@ -787,6 +886,17 @@ impl Inner {
             .iter()
             .map(|i| TransferItem { name: sanitize_relative(&i.name), size: i.size, mime: i.mime.clone().filter(|m| m.len() < 128) })
             .collect();
+        // Into a folder of this device's storage (`send_files_to` on the other device).
+        let target_writer = match &offer.target {
+            None => None,
+            Some(t) => match self.storage_target_writer(s, &t.root, &t.dir) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    decline(&format!("{e:#}")).await;
+                    return;
+                }
+            },
+        };
         let t = Transfer {
             id: offer.transfer.clone(),
             peer: s.peer.to_string(),
@@ -798,10 +908,13 @@ impl Inner {
             error: None,
             saved_paths: vec![],
             started_at: now_ms(),
+            origin: TransferOrigin::Send,
         };
         self.ev.info(format!("[files] {tag} offers {} file(s), {} bytes (transfer {})", t.items.len(), t.bytes_total, t.id));
         let id = t.id.clone();
-        self.insert_transfer(self.new_entry(t, s.peer));
+        let mut entry = self.new_entry(t, s.peer);
+        entry.writer = target_writer;
+        self.insert_transfer(entry);
         if self.features.lock().unwrap().files().auto_accept
             && let Err(e) = self.accept_transfer(&id).await
         {
@@ -878,13 +991,20 @@ impl Inner {
                             return;
                         }
                         self.ev.info(format!("[files] transfer {id} interrupted ({why}); it resumes when the device is connected"));
-                        self.with_transfer(id, |e| e.t.error = Some(format!("interrupted: {why}; waiting to resume")));
+                        // Not over a cancellation that came in meanwhile (a second `cancelled` event).
+                        self.with_transfer(id, |e| {
+                            if !e.t.state.is_final() {
+                                e.t.error = Some(format!("interrupted: {why}; waiting to resume"));
+                            }
+                        });
                         tokio::time::sleep(Duration::from_millis(500)).await;
                     }
                 }
             }
         }
-        if let Some(s) = self.live_session(&peer) {
+        // A storage copy is not known to the other device: nothing to tell it.
+        let pulled = self.files.transfers.lock().unwrap().get(id).is_some_and(|e| e.pull.is_some());
+        if !pulled && let Some(s) = self.live_session(&peer) {
             let _ = s.send(msg::FILES_DONE, json!({ "transfer": id })).await;
         }
         self.with_transfer(id, |e| {
@@ -942,7 +1062,13 @@ impl Inner {
         self.with_transfer(id, |e| e.done[i as usize] = offset);
         let mut got = offset;
         if offset < item.size {
-            let mut f = streams::fetch(s, msg::FILES_GET, json!({ "transfer": id, "item": i, "offset": offset }))
+            let pull = self.files.transfers.lock().unwrap().get(id).and_then(|e| e.pull.clone());
+            let (ty, body) = match &pull {
+                // A copy from the other device's storage: the file by its path there.
+                Some(p) => (msg::STORAGE_GET, json!({ "root": p.root, "path": p.paths.get(i as usize), "offset": offset })),
+                None => (msg::FILES_GET, json!({ "transfer": id, "item": i, "offset": offset })),
+            };
+            let mut f = streams::fetch(s, ty, body)
                 .await
                 .map_err(|e| match e.downcast_ref::<streams::Refused>() {
                     // The sender refused (cancelled, file gone): no point retrying.

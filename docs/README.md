@@ -19,8 +19,10 @@ These documents are the plan behind AxiHub. They were written before the code, i
 | [07 Decisions and open questions](07-decisions-and-open-questions.md) | Decision log, risks, and questions still to answer |
 | [08 App contract](08-app-contract.md) | The interface between the shared core and the desktop and Android apps, for phase 1 |
 | [09 Phase 2 contract](09-phase2-contract.md) | The same interface for clipboard, notification sync with history, files, links and ring |
+| [10 Phase 3 contract](10-phase3-contract.md) | The same interface for text messages, calls, media, storage, the screen without developer options, and the gaps the desktop rebuild found (core 0.6.0) |
+| [11 Device test plan](11-device-test-plan.md) | How 0.6.0, built against a simulated phone, meets the real phone and tablet |
 
-01 to 07 are the design. 08 and 09 are contracts: the core implements them, the apps call them, and a change to one updates the contract, the core and both apps together. [CONTRIBUTING.md](../CONTRIBUTING.md#how-the-design-documents-are-used) explains how they are used.
+01 to 07 are the design. 08 to 10 are contracts: the core implements them, the apps call them, and a change to one updates the contract, the core and both apps together. [CONTRIBUTING.md](../CONTRIBUTING.md#how-the-design-documents-are-used) explains how they are used.
 
 Several documents refer to `spikes/`, the throwaway experiments of phase 0 (S1 to S6) and their `RESULT.md` files. The spikes are not part of the public repository; their results are summarised in [02 Feasibility](02-feasibility.md), [06 Roadmap](06-roadmap.md) and [07 Decisions](07-decisions-and-open-questions.md).
 
@@ -32,6 +34,8 @@ As of 2026-11-14:
 - **Phase 1, foundation, and phase 2, everyday sync,** are built in the core, the desktop app and the Android app: pairing, device status, clipboard, notification sync with history, files, links and ring. On Windows they were checked end to end against the command-line client; between the Android app and another device, phase 2 had not yet been checked end to end.
 - **Phase 3** has started with Android screens in the desktop app, through bundled scrcpy, in scrcpy's own window.
 - Calls on Windows were proven in spike S5 but are not in the app. Linux code exists but has not been built or run on Linux. Nothing is built for macOS or iOS.
+
+As of 2026-11-28 (the 0.6.0 preview): Android screens show inside the desktop app; phase 3 (media, storage, a screen route without developer options) and phase 4 (text messages, calls, call sound on Windows) are built in the core and both apps against [10 Phase 3 contract](10-phase3-contract.md), and tested against a simulated phone, not yet on real devices ([11 Device test plan](11-device-test-plan.md)). [06 Roadmap](06-roadmap.md) has the details.
 
 The [root README](../README.md#status) has the per-platform table.
 

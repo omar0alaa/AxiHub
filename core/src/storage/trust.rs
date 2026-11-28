@@ -24,6 +24,9 @@ pub struct PairedRecord {
     /// Switched off by this device for that device.
     #[serde(default)]
     pub disabled_capabilities: Vec<String>,
+    /// The device's model from its hello (0.6.0); `None` until a hello carried one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// What a hello tells us about a paired device.
@@ -33,6 +36,8 @@ pub struct HelloInfo {
     pub device_type: DeviceType,
     pub platform: Option<Platform>,
     pub capabilities: Vec<Capability>,
+    /// `None` when the hello carried none (cores before 0.6.0, or unknown): the stored one stays.
+    pub model: Option<String>,
 }
 
 pub(crate) struct TrustStore {
@@ -70,6 +75,7 @@ impl TrustStore {
                         method: if l.method == "token" { PairingMethod::Token } else { PairingMethod::Code },
                         capabilities: vec![],
                         disabled_capabilities: vec![],
+                        model: None,
                     })
                     .collect();
                 super::write_json(&path, &d)?;
@@ -102,6 +108,7 @@ impl TrustStore {
             paired_at: now_ms,
             method,
             capabilities: old.as_ref().map(|o| o.capabilities.clone()).unwrap_or_default(),
+            model: old.as_ref().and_then(|o| o.model.clone()),
             disabled_capabilities: old.map(|o| o.disabled_capabilities).unwrap_or_default(),
         });
         self.save()
@@ -124,6 +131,7 @@ impl TrustStore {
         let changed = d.name != hello.name
             || d.device_type != hello.device_type
             || (hello.platform.is_some() && d.platform != hello.platform)
+            || (hello.model.is_some() && d.model != hello.model)
             || d.capabilities != hello.capabilities;
         if !changed {
             return Ok(false);
@@ -134,6 +142,9 @@ impl TrustStore {
         d.device_type = hello.device_type;
         if hello.platform.is_some() {
             d.platform = hello.platform;
+        }
+        if hello.model.is_some() {
+            d.model = hello.model.clone();
         }
         d.capabilities = hello.capabilities.clone();
         self.save()?;
@@ -204,9 +215,13 @@ mod tests {
             device_type: DeviceType::Phone,
             platform: Some(Platform::Android),
             capabilities: vec![Capability { id: "status".into(), roles: vec![CapabilityRole::Source], version: 1 }],
+            model: Some("Pixel phone model".into()),
         };
         assert!(t.update_from_hello(A, &hello).unwrap());
         assert!(!t.update_from_hello(A, &hello).unwrap());
+        // A hello without a model (an older core) keeps the stored one.
+        assert!(!t.update_from_hello(A, &HelloInfo { model: None, ..hello.clone() }).unwrap());
+        assert_eq!(t.get(A).unwrap().model.as_deref(), Some("Pixel phone model"));
 
         // Re-pairing keeps the switches.
         t.add(A, "Phone again", DeviceType::Phone, PairingMethod::Token, 3000).unwrap();
@@ -215,6 +230,7 @@ mod tests {
         let a = t2.get(A).unwrap();
         assert_eq!(a.name, "Phone again");
         assert_eq!(a.platform, Some(Platform::Android));
+        assert_eq!(a.model.as_deref(), Some("Pixel phone model"), "kept across re-pairing and restarts");
         assert_eq!(a.disabled_capabilities, vec!["status".to_string()]);
         assert_eq!(a.paired_at, 3000);
         assert_eq!(t2.all().len(), 2);

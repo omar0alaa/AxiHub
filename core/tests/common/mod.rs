@@ -31,20 +31,30 @@ pub struct TestHub {
     pub events: Arc<Mutex<Vec<HubEvent>>>,
     pub name: String,
     pub service: String,
-    pub notification_source: bool,
+    /// Applied to the configuration at every start (the roles this hub plays).
+    pub configure: fn(&mut HubConfig),
 }
 
 impl TestHub {
     pub async fn start(dir: &str, name: &str, service: &str, notification_source: bool) -> TestHub {
+        let configure: fn(&mut HubConfig) = if notification_source { notification_source_role } else { no_roles };
+        Self::start_with(dir, name, service, configure).await
+    }
+
+    /// Starts a hub whose configuration `configure` adjusts (roles, model).
+    pub async fn start_with(dir: &str, name: &str, service: &str, configure: fn(&mut HubConfig)) -> TestHub {
         let mut cfg = HubConfig::new(dir, DeviceType::Desktop);
         cfg.default_device_name = name.into();
         cfg.log_level = LogLevel::Debug;
-        cfg.notification_source = notification_source;
+        // Never the user's real Downloads folder (also what the built-in storage provider serves).
+        cfg.default_receive_dir = std::path::Path::new(dir).join("received").display().to_string();
+        configure(&mut cfg);
         let opts = StartOptions {
             secret_store: Some(Arc::new(PlainFileSecretStore::new(dir))),
             status_provider: Some(Arc::new(NoStatusProvider)),
             settings: Some(SettingsPatch { local_network_only: Some(true), ..Default::default() }),
             mdns_service: Some(service.into()),
+            timing: Some(fast_timing()),
             ..Default::default()
         };
         let hub = Hub::start(cfg, opts).await.expect("hub starts");
@@ -67,14 +77,14 @@ impl TestHub {
             events,
             name: name.into(),
             service: service.into(),
-            notification_source,
+            configure,
         }
     }
 
     /// Restarts on the same data directory (same identity, paired list and history).
     pub async fn restart(&mut self) {
         self.hub.shutdown().await;
-        *self = TestHub::start(&self.dir.clone(), &self.name.clone(), &self.service.clone(), self.notification_source).await;
+        *self = TestHub::start_with(&self.dir.clone(), &self.name.clone(), &self.service.clone(), self.configure).await;
     }
 
     pub fn id(&self) -> String {
@@ -190,4 +200,42 @@ pub async fn pair(a: &TestHub, b: &TestHub) {
         a.device(&idb).is_some_and(|d| d.capabilities.len() > 1) && b.device(&ida).is_some_and(|d| d.capabilities.len() > 1)
     })
     .await;
+}
+
+fn no_roles(_: &mut HubConfig) {}
+
+fn notification_source_role(cfg: &mut HubConfig) {
+    cfg.notification_source = true;
+}
+
+/// A phone: notifications, SMS, calls and media as a source.
+pub fn phone_roles(cfg: &mut HubConfig) {
+    cfg.notification_source = true;
+    cfg.sms_source = true;
+    cfg.calls_source = true;
+    cfg.media_source = true;
+    cfg.device_type = DeviceType::Phone;
+    cfg.model = "Pixel phone".into();
+}
+
+/// A computer: a sink for everything, a media source of its own.
+pub fn desktop_roles(cfg: &mut HubConfig) {
+    cfg.media_source = true;
+}
+
+/// Shorter waits for tests: disconnect grace 2 s, screen consent 3 s, connection loss 3 s.
+pub fn fast_timing() -> Timing {
+    Timing { disconnect_grace: Duration::from_secs(2), consent_timeout: Duration::from_secs(3), lost_grace: Duration::from_secs(3) }
+}
+
+/// A screen viewer and source as well as a phone.
+pub fn screen_phone_roles(cfg: &mut HubConfig) {
+    phone_roles(cfg);
+    cfg.screen_source = true;
+}
+
+/// A computer that views screens.
+pub fn screen_desktop_roles(cfg: &mut HubConfig) {
+    desktop_roles(cfg);
+    cfg.screen_sink = true;
 }

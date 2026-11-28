@@ -16,7 +16,7 @@ use std::{
         Arc, Mutex, RwLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -96,6 +96,8 @@ pub(crate) struct Net {
     pub mdns_generation: AtomicU64,
     pub counters: DiscoveryCounters,
     pub tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// When the endpoint was bound (network health: how long a missing relay counts as connecting).
+    pub started: Instant,
 }
 
 impl Net {
@@ -111,6 +113,7 @@ impl Net {
             mdns_generation: AtomicU64::new(0),
             counters: DiscoveryCounters::default(),
             tasks: Mutex::new(vec![]),
+            started: Instant::now(),
         }
     }
 

@@ -6,12 +6,14 @@
 //! progress as events.
 //!
 //! Events arrive through `HubListener.on_events` on one dedicated thread, in batches: everything
-//! queued since the last call. Within a batch, only the last `PairedChanged`, `NearbyChanged`
-//! and `SelfChanged` are kept (each carries the full list); `PairingChanged` and `Log` events
-//! are all delivered, in order. Right after start the listener receives the current self, paired
-//! and nearby state.
+//! queued since the last call. Within a batch, only the last `PairedChanged`, `NearbyChanged`,
+//! `SelfChanged` and `NetworkHealthChanged` are kept (each carries the full value), and the last
+//! `TransferChanged` of a transfer and `MediaChanged` of a source; every other event (`Log`,
+//! `PairingChanged`, `CallsChanged`, ...) is delivered, in order. Right after start the listener
+//! receives the current self, paired, nearby and network health state.
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex},
     thread::JoinHandle,
 };
@@ -20,7 +22,9 @@ use tokio::sync::{Notify, broadcast::error::TryRecvError};
 
 use crate::{
     error::{CoreError, Result},
+    browse::StorageProvider,
     files::{TransferItemObserver, TransferSource, TransferWriter},
+    screen::{ScreenPacketSink, ScreenSourceHandler},
     hub::{Hub, StartOptions},
     status::StatusProvider,
     storage::secret_store::SecretStore,
@@ -387,6 +391,312 @@ impl AxiHub {
     pub fn ring_ended(&self, device_id: Option<String>) -> Result<()> {
         self.block_on(self.hub.ring_ended(device_id.as_deref()))?
     }
+
+    // ---------------------------------------------------------------- phase 3: gaps
+
+    pub fn get_network_health(&self) -> NetworkHealth {
+        self.hub.get_network_health()
+    }
+
+    pub fn get_last_clipboard_for(&self, device_id: String) -> Result<Option<ClipboardRecord>> {
+        self.hub.get_last_clipboard_for(&device_id)
+    }
+
+    /// Asks the source now: blocks up to about 20 s.
+    pub fn list_remote_notification_apps(&self, source: String) -> Result<Vec<NotificationApp>> {
+        self.block_on(self.hub.list_remote_notification_apps(&source))?
+    }
+
+    pub fn set_remote_notification_app_mode(&self, source: String, app_id: String, mode: NotificationAppMode) -> Result<()> {
+        self.block_on(self.hub.set_remote_notification_app_mode(&source, &app_id, mode))?
+    }
+
+    /// `device_id` null: every device. `limit` 0 means 100, at most 500.
+    pub fn list_activity(&self, device_id: Option<String>, before_id: Option<u64>, limit: u32) -> Result<Vec<ActivityEntry>> {
+        self.hub.list_activity(device_id.as_deref(), before_id, limit)
+    }
+
+    pub fn clear_activity(&self, device_id: Option<String>) -> Result<u32> {
+        self.hub.clear_activity(device_id.as_deref())
+    }
+
+    pub fn add_activity(&self, kind: String, device_id: Option<String>, detail: HashMap<String, String>) -> Result<ActivityEntry> {
+        self.hub.add_activity(&kind, device_id.as_deref(), detail)
+    }
+
+    // ---------------------------------------------------------------- phase 3: SMS
+
+    /// New and changed messages of this phone (at most 500 per call). Needs
+    /// `HubConfig.smsSource = true`.
+    pub fn sms_upsert(&self, messages: Vec<PostedSms>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.sms_upsert(messages)
+    }
+
+    pub fn sms_removed(&self, ids: Vec<String>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.sms_removed(ids)
+    }
+
+    pub fn sms_set_info(&self, default_app_id: Option<String>, sims: Vec<SimInfo>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.sms_set_info(default_app_id, sims)
+    }
+
+    pub fn sms_send_result(&self, request_id: String, ok: bool, error: Option<String>, message_id: Option<String>) -> Result<()> {
+        self.block_on(self.hub.sms_send_result(&request_id, ok, error, message_id))?
+    }
+
+    pub fn list_sms_threads(
+        &self,
+        source: String,
+        before_time: Option<u64>,
+        before_thread: Option<String>,
+        limit: u32,
+        query: Option<String>,
+    ) -> Result<Vec<SmsThread>> {
+        self.hub.list_sms_threads(&source, before_time, before_thread.as_deref(), limit, query.as_deref())
+    }
+
+    pub fn list_sms(&self, source: String, thread: String, before_time: Option<u64>, before_id: Option<String>, limit: u32) -> Result<Vec<SmsMessage>> {
+        self.hub.list_sms(&source, &thread, before_time, before_id.as_deref(), limit)
+    }
+
+    /// Returns at once in state `Queued`; progress arrives as `SmsSendChanged`.
+    pub fn send_sms(&self, source: String, address: String, body: String, sim: Option<u32>) -> Result<SmsSendRequest> {
+        self.block_on(self.hub.send_sms(&source, &address, &body, sim))?
+    }
+
+    pub fn sms_mark_read(&self, source: String, thread: String) -> Result<()> {
+        self.block_on(self.hub.sms_mark_read(&source, &thread))?
+    }
+
+    pub fn list_sms_sims(&self, source: String) -> Result<Vec<SimInfo>> {
+        self.hub.list_sms_sims(&source)
+    }
+
+    pub fn get_phone_apps(&self, source: String) -> Result<PhoneApps> {
+        self.hub.get_phone_apps(&source)
+    }
+
+    pub fn clear_sms_history(&self, source: Option<String>) -> Result<()> {
+        self.hub.clear_sms_history(source.as_deref())
+    }
+
+    pub fn get_sms_settings(&self) -> SmsSettings {
+        self.hub.get_sms_settings()
+    }
+
+    pub fn update_sms_settings(&self, patch: SmsSettingsPatch) -> Result<SmsSettings> {
+        self.hub.update_sms_settings(patch)
+    }
+
+    // ---------------------------------------------------------------- phase 3: calls
+
+    /// The full list of calls in progress (empty when none). Needs `HubConfig.callsSource = true`.
+    pub fn calls_set(&self, calls: Vec<PostedCall>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.calls_set(calls)
+    }
+
+    pub fn calls_set_info(&self, dialer_app_id: Option<String>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.calls_set_info(dialer_app_id)
+    }
+
+    pub fn call_log_upsert(&self, records: Vec<PostedCallRecord>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.call_log_upsert(records)
+    }
+
+    pub fn call_log_removed(&self, ids: Vec<String>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.call_log_removed(ids)
+    }
+
+    pub fn call_request_result(&self, request_id: String, ok: bool, error: Option<String>) -> Result<()> {
+        self.block_on(self.hub.call_request_result(&request_id, ok, error))?
+    }
+
+    pub fn list_calls(&self, source: Option<String>) -> Result<Vec<CallInfo>> {
+        self.hub.list_calls(source.as_deref())
+    }
+
+    /// Blocks until the phone confirms, at most about 10 s.
+    pub fn call_action(&self, source: String, call_id: String, action: CallAction) -> Result<()> {
+        self.block_on(self.hub.call_action(&source, &call_id, action))?
+    }
+
+    /// Blocks until the phone confirms, at most about 10 s.
+    pub fn dial(&self, source: String, number: String, sim: Option<u32>) -> Result<()> {
+        self.block_on(self.hub.dial(&source, &number, sim))?
+    }
+
+    pub fn list_call_history(
+        &self,
+        source: String,
+        before_time: Option<u64>,
+        before_id: Option<String>,
+        limit: u32,
+        query: Option<String>,
+    ) -> Result<Vec<CallRecord>> {
+        self.hub.list_call_history(&source, before_time, before_id.as_deref(), limit, query.as_deref())
+    }
+
+    // ---------------------------------------------------------------- phase 3: media
+
+    /// The full current state of what plays here. Needs `HubConfig.mediaSource = true`.
+    pub fn media_set(&self, sessions: Vec<PostedMediaSession>, volume: Option<MediaVolume>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.media_set(sessions, volume)
+    }
+
+    pub fn media_art(&self, art_key: String, image: Vec<u8>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.media_art(&art_key, image)
+    }
+
+    pub fn list_media(&self) -> Vec<MediaState> {
+        self.hub.list_media()
+    }
+
+    pub fn get_media(&self, source: String) -> Result<Option<MediaState>> {
+        self.hub.get_media(&source)
+    }
+
+    pub fn media_command(&self, source: String, session_id: String, action: MediaAction, position_ms: Option<u64>) -> Result<()> {
+        self.block_on(self.hub.media_command(&source, &session_id, action, position_ms))?
+    }
+
+    pub fn set_media_volume(&self, source: String, level: u32) -> Result<()> {
+        self.block_on(self.hub.set_media_volume(&source, level))?
+    }
+
+    pub fn get_media_art(&self, hash: String) -> Result<Option<String>> {
+        let _guard = self.handle.enter();
+        self.hub.get_media_art(&hash)
+    }
+
+    pub fn get_media_art_bytes(&self, hash: String) -> Result<Option<Vec<u8>>> {
+        let _guard = self.handle.enter();
+        self.hub.get_media_art_bytes(&hash)
+    }
+
+    // ---------------------------------------------------------------- phase 3: storage
+
+    /// The shell's provider over shared storage; null: nothing is served.
+    pub fn set_storage_provider(&self, provider: Option<Arc<dyn StorageProvider>>) {
+        let _guard = self.handle.enter();
+        self.hub.set_storage_provider(provider)
+    }
+
+    pub fn get_storage_settings(&self) -> StorageSettings {
+        self.hub.get_storage_settings()
+    }
+
+    pub fn update_storage_settings(&self, patch: StorageSettingsPatch) -> Result<StorageSettings> {
+        let _guard = self.handle.enter();
+        self.hub.update_storage_settings(patch)
+    }
+
+    pub fn storage_roots(&self, device_id: String) -> Result<Vec<StorageRoot>> {
+        self.block_on(self.hub.storage_roots(&device_id))?
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn storage_list(
+        &self,
+        device_id: String,
+        root: String,
+        path: String,
+        cursor: Option<String>,
+        limit: u32,
+        sort: StorageSort,
+        descending: bool,
+    ) -> Result<StorageListing> {
+        self.block_on(self.hub.storage_list(&device_id, &root, &path, cursor.as_deref(), limit, sort, descending))?
+    }
+
+    pub fn storage_thumbnail(&self, device_id: String, root: String, path: String, max_px: u32) -> Result<Option<String>> {
+        self.block_on(self.hub.storage_thumbnail(&device_id, &root, &path, max_px))?
+    }
+
+    pub fn storage_thumbnail_bytes(&self, device_id: String, root: String, path: String, max_px: u32) -> Result<Option<Vec<u8>>> {
+        self.block_on(self.hub.storage_thumbnail_bytes(&device_id, &root, &path, max_px))?
+    }
+
+    pub fn storage_fetch(&self, device_id: String, root: String, paths: Vec<String>, dest_dir: Option<String>) -> Result<Transfer> {
+        self.block_on(self.hub.storage_fetch(&device_id, &root, &paths, dest_dir.as_deref()))?
+    }
+
+    pub fn storage_open(&self, device_id: String, root: String, path: String) -> Result<String> {
+        self.block_on(self.hub.storage_open(&device_id, &root, &path))?
+    }
+
+    pub fn send_files_to(&self, device_id: String, paths: Vec<String>, root: String, dir_path: String) -> Result<Transfer> {
+        self.block_on(self.hub.send_files_to(&device_id, &paths, &root, &dir_path))?
+    }
+
+    // ---------------------------------------------------------------- phase 3: screen
+
+    /// Returns at once in `Requesting`; packets go to `sink` on one thread per session.
+    pub fn screen_start(&self, device_id: String, request: ScreenRequest, sink: Arc<dyn ScreenPacketSink>) -> Result<ScreenSession> {
+        self.block_on(self.hub.screen_start(&device_id, request, sink))?
+    }
+
+    pub fn screen_stop(&self, session_id: String) -> Result<()> {
+        self.block_on(self.hub.screen_stop(&session_id))?
+    }
+
+    pub fn screen_input(&self, session_id: String, events: Vec<ScreenInput>) -> Result<()> {
+        self.block_on(self.hub.screen_input(&session_id, events))?
+    }
+
+    pub fn screen_request_keyframe(&self, session_id: String) -> Result<()> {
+        self.block_on(self.hub.screen_request_keyframe(&session_id))?
+    }
+
+    pub fn list_screen_sessions(&self) -> Vec<ScreenSession> {
+        self.hub.list_screen_sessions()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn screen_accept(
+        &self,
+        session_id: String,
+        width: i32,
+        height: i32,
+        rotation: i32,
+        audio: bool,
+        control: ScreenControl,
+        handler: Arc<dyn ScreenSourceHandler>,
+    ) -> Result<()> {
+        self.block_on(self.hub.screen_accept(&session_id, width, height, rotation, audio, control, handler))?
+    }
+
+    pub fn screen_decline(&self, session_id: String, reason: String) -> Result<()> {
+        self.block_on(self.hub.screen_decline(&session_id, &reason))?
+    }
+
+    /// From the encoder thread: returns at once (a short lock, never the network).
+    pub fn screen_push_video(&self, session_id: String, config: bool, key: bool, pts_us: i64, data: Vec<u8>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.screen_push_video(&session_id, config, key, pts_us, data)
+    }
+
+    /// From the sound thread: returns at once.
+    pub fn screen_push_audio(&self, session_id: String, pts_us: i64, data: Vec<u8>) -> Result<()> {
+        let _guard = self.handle.enter();
+        self.hub.screen_push_audio(&session_id, pts_us, data)
+    }
+
+    pub fn screen_source_changed(&self, session_id: String, width: i32, height: i32, rotation: i32, control: ScreenControl) -> Result<()> {
+        self.block_on(self.hub.screen_source_changed(&session_id, width, height, rotation, control))?
+    }
+
+    pub fn screen_end(&self, session_id: String, reason: String) -> Result<()> {
+        self.block_on(self.hub.screen_end(&session_id, &reason))?
+    }
 }
 
 impl Drop for AxiHub {
@@ -453,20 +763,31 @@ fn full_state(hub: &Hub) -> Vec<HubEvent> {
         HubEvent::SelfChanged(hub.get_self()),
         HubEvent::PairedChanged(hub.list_paired()),
         HubEvent::NearbyChanged(hub.list_nearby()),
+        HubEvent::NetworkHealthChanged(hub.get_network_health()),
     ]
 }
 
-/// Keeps only the last of each full-state event, and the last `TransferChanged` of each
-/// transfer; keeps every other event in order.
+/// Keeps only the last of each full-state event (`PairedChanged`, `NearbyChanged`,
+/// `SelfChanged`, `NetworkHealthChanged`), the last `TransferChanged` of each transfer and the
+/// last `MediaChanged` of each source; keeps every other event in order. `CallsChanged` is never
+/// dropped: its `ring` flag is sent once.
 pub(crate) fn coalesce(batch: Vec<HubEvent>) -> Vec<HubEvent> {
     let last_of = |pred: fn(&HubEvent) -> bool| batch.iter().rposition(pred);
     let last_paired = last_of(|e| matches!(e, HubEvent::PairedChanged(_)));
     let last_nearby = last_of(|e| matches!(e, HubEvent::NearbyChanged(_)));
     let last_self = last_of(|e| matches!(e, HubEvent::SelfChanged(_)));
-    let mut last_transfer = std::collections::HashMap::new();
+    let last_health = last_of(|e| matches!(e, HubEvent::NetworkHealthChanged(_)));
+    let mut last_transfer = HashMap::new();
+    let mut last_media = HashMap::new();
     for (i, e) in batch.iter().enumerate() {
-        if let HubEvent::TransferChanged(t) = e {
-            last_transfer.insert(t.id.clone(), i);
+        match e {
+            HubEvent::TransferChanged(t) => {
+                last_transfer.insert(t.id.clone(), i);
+            }
+            HubEvent::MediaChanged(m) => {
+                last_media.insert(m.source.clone(), i);
+            }
+            _ => {}
         }
     }
     batch
@@ -476,7 +797,9 @@ pub(crate) fn coalesce(batch: Vec<HubEvent>) -> Vec<HubEvent> {
             HubEvent::PairedChanged(_) => Some(*i) == last_paired,
             HubEvent::NearbyChanged(_) => Some(*i) == last_nearby,
             HubEvent::SelfChanged(_) => Some(*i) == last_self,
+            HubEvent::NetworkHealthChanged(_) => Some(*i) == last_health,
             HubEvent::TransferChanged(t) => last_transfer.get(&t.id) == Some(i),
+            HubEvent::MediaChanged(m) => last_media.get(&m.source) == Some(i),
             _ => true,
         })
         .map(|(_, e)| e)
@@ -503,5 +826,11 @@ mod tests {
         assert!(matches!(out[1], HubEvent::NearbyChanged(_)));
         assert!(matches!(out[2], HubEvent::PairedChanged(_)));
         assert!(matches!(out[3], HubEvent::Log(_)));
+
+        // Media keeps the last state per source; calls are all kept (the ring flag).
+        let media = |src: &str, t: u64| HubEvent::MediaChanged(MediaState { source: src.into(), sessions: vec![], volume: None, updated_at: t });
+        let calls = |ring: bool| HubEvent::CallsChanged(CallsChanged { source: "a".into(), calls: vec![], ring });
+        let out = coalesce(vec![media("a", 1), calls(true), media("b", 2), media("a", 3), calls(false)]);
+        assert_eq!(out, vec![calls(true), media("b", 2), media("a", 3), calls(false)]);
     }
 }

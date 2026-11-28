@@ -11,6 +11,13 @@ options:
   --json               print events as JSON lines, exactly as the core emits them
   --yes                answer every pairing question with yes (testing only)
   --notif-source       act as a notification source (enables notify post/remove)
+  --sms-source         act as a phone for SMS (enables sms post/import/remove/info/result)
+  --calls-source       act as a phone for calls (enables calls set/log/info/result)
+  --media-source       report media (enables media set)
+  --phone              all four source roles above
+  --screen-sink        able to view other devices' screens (enables screen start)
+  --screen-source      offer the screen in the hello (only simulate answers requests)
+  --model NAME         the device model sent in the hello
   --mdns-service NAME  private mDNS service name (testing; real devices use axihub0)
 
 commands:
@@ -53,7 +60,9 @@ notifications (any device):
   notify history-apps <device|self>      apps in the stored history, with counts
   notify silent <device> on|off          store but do not present that device's notifications
   notify clear [<device>]                delete this device's copy of dismissed notifications
-  notify settings [--show-from-others B] [--history-days N]
+  notify settings [--show-from-others B] [--history-days N] [--allow-remote-modes B]
+  notify remote-apps <device>            a notification source's apps, asked now
+  notify remote-mode <device> <app_id> sync|no_history|off
 
 files, links, ring:
   send <device> <path>... [--no-wait]    send files and folders; waits until done
@@ -65,5 +74,82 @@ files, links, ring:
   ring <device> [start|stop]             ask a device to ring, or stop it
   ring ended                             this device stopped ringing: tell who asked
 
+network, clipboard per device, activity:
+  health                                 relay, discovery and announced addresses
+  clip last <device>                     the last content exchanged with that device
+  activity [<device>] [--limit N] [--before ID]
+  activity add <kind> [<device>] [key=value]...
+  activity clear [<device>]
+
+SMS, as the phone (needs --sms-source):
+  sms post <id> <thread> <address> in|out <text> [--contact N] [--read] [--time MS] [--sim N]
+  sms import <count> [--threads N]       synthetic messages, in batches of 500
+  sms remove <id>...
+  sms info [--app APP_ID] [--sim slot:label]...
+  sms result <request_id> ok [<message_id>] | sms result <request_id> fail <reason>
+  sms auto on|off                        answer send requests automatically (sent)
+
+SMS, any device:
+  sms threads <device> [--query Q] [--limit N]
+  sms list <device> <thread> [--limit N]
+  sms send <device> <address> <text> [--sim N]   one-shot: waits for sent or failed
+  sms read <device> <thread>
+  sms sims <device>
+  sms clear [<device>]                   this device's copy only
+  sms settings [--show-from-others B] [--keep-days N]
+  phone-apps <device>                    its messaging and dialler apps (to hide their notifications)
+
+calls, as the phone (needs --calls-source):
+  calls set <id> ringing|dialing|active|held in|out [<number>] [--contact N]   (the only call)
+  calls set none
+  calls log <id> incoming|outgoing|missed|declined <number> [--duration S] [--time MS]
+  calls info [--app DIALER_APP_ID]
+  calls result <request_id> ok | calls result <request_id> fail <reason>
+  calls auto on|off                      answer action and dial requests automatically (ok)
+
+calls, any device:
+  calls list [<device>]
+  calls action <device> <call_id> answer|decline|hang_up|silence|mute|unmute
+  calls dial <device> <number> [--sim N]
+  calls history <device> [--query Q] [--limit N]
+
+media:
+  media set <title> [--artist A] [--album B] [--state playing|paused|stopped|buffering]
+            [--art file.png] [--volume level/max]    (needs --media-source)
+  media set none
+  media list | media get <device>
+  media cmd <device> <session_id> play|pause|toggle|next|previous|seek|stop [--position MS]
+  media volume <device> <level>
+  media art <hash>                       path of a fetched picture
+
+storage (this device's shared folders; default: the receive folder):
+  storage settings
+  storage share <dir> [--label NAME] [--read-only]    add a shared folder
+  storage share none                     share nothing (the capability goes)
+
+storage (another device's files; read and copy only):
+  storage roots <device>
+  storage ls <device> <root> [<path>] [--sort name|modified|size] [--desc] [--limit N]
+  storage thumb <device> <root> <path> [--size PX]    path of the cached thumbnail
+  storage open <device> <root> <path>    a quick-look copy (at most 256 MiB)
+  storage fetch <device> <root> <path>... [--to DIR] [--no-wait]   copy files and folders here
+  storage put <device> <root> <dir> <file>...   upload into that folder (never overwrites)
+
+screen (needs --screen-sink; one session at a time in this tool):
+  screen start <device> [--size PX] [--fps N] [--bitrate BPS] [--record FILE.h264]
+  screen stats | screen list | screen stop | screen keyframe
+  screen tap <x> <y> | screen drag <x1> <y1> <x2> <y2>  (0..1 of the picture)
+  screen key back|home|recents|notifications|lock|volume_up|volume_down
+  screen text <text>
+
+simulated devices (synthetic content only; for testing a desktop without a phone):
+  simulate phone [--call-every S] [--sms-every S] [--notify-every S]
+                 [--screen-mode accept|decline|ignore|busy]
+                             a phone with status, notifications, clipboard, SMS (two SIMs),
+                             calls, media, storage (a generated folder) and its screen
+                             (an H.264 test pattern); reads commands from stdin like shell
+  simulate tablet            the same without SMS and calls
+  simulate h264 <file>       write a 6 s test stream (H.264 Annex B) and exit, no hub
+
 <device> is a name, a full ID or an ID prefix of at least 6 characters; "self" is this device.
-Events (clipboard, notifications, transfers, links, ring) print as they arrive in run and shell.
+Events (clipboard, notifications, transfers, links, ring, screen) print as they arrive in run and shell.

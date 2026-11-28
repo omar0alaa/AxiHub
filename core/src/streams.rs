@@ -3,8 +3,9 @@
 //! The device that wants something opens a bidirectional stream and sends one framed message
 //! (same envelope as the control stream) naming what it wants, then finishes its side. The other
 //! device answers with a framed `stream.ok {..}` followed by the content, or `stream.error
-//! {message}`, and finishes. The content is raw bytes (clipboard data, icons, files) or further
-//! framed messages (history).
+//! {message}`, and finishes. The content is raw bytes (clipboard data, icons, files, media
+//! pictures), further framed messages (history), or nothing (a request answered by the
+//! `stream.ok` body alone: a source's notification apps, a mode change).
 //!
 //! Pulling, rather than pushing, lets the receiver choose the start offset (file resume) and
 //! decline what it does not want (too large, already cached).
@@ -140,6 +141,11 @@ impl Inner {
             msg::NOTIF_ICON => self.serve_icon(s, &req, a).await,
             msg::HISTORY_FETCH => self.serve_history(s, &req, a).await,
             msg::FILES_GET => self.serve_file(s, &req, a).await,
+            msg::NOTIF_APPS => self.serve_notification_apps(s, a).await,
+            msg::NOTIF_SET_MODE => self.serve_notification_set_mode(s, &req, a).await,
+            msg::MEDIA_ART => self.serve_media_art(s, &req, a).await,
+            msg::STORAGE_ROOTS | msg::STORAGE_LIST | msg::STORAGE_THUMB | msg::STORAGE_GET | msg::STORAGE_EXPAND => self.serve_storage(s, &req, a).await,
+            msg::SCREEN_STREAM => self.serve_screen_stream(s, &req, a).await,
             other => bail!("unsupported request {other}"),
         }
     }

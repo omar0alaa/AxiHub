@@ -23,7 +23,7 @@ use crate::{
     hub::Inner,
     net::short,
     protocol::Envelope,
-    types::{Capability, CapabilityRole},
+    types::{Capability, CapabilityRole, HubConfig},
 };
 
 pub const STATUS: &str = "status";
@@ -32,29 +32,54 @@ pub const NOTIFICATIONS: &str = "notifications";
 pub const FILES: &str = "files";
 pub const LINK: &str = "link";
 pub const RING: &str = "ring";
+pub const SMS: &str = "sms";
+pub const CALLS: &str = "calls";
+pub const MEDIA: &str = "media";
+pub const STORAGE: &str = "storage";
+pub const SCREEN: &str = "screen";
 
 /// Version of each capability's messages, announced in the hello.
 pub const CLIPBOARD_VERSION: u32 = 1;
-pub const NOTIFICATIONS_VERSION: u32 = 1;
+/// 2 (core 0.6.0): a source also answers `notifications.apps` and `notifications.set_mode` and
+/// sends `notifications.apps_changed`. Version 1 sources (0.4.0) refuse those requests.
+pub const NOTIFICATIONS_VERSION: u32 = 2;
 pub const FILES_VERSION: u32 = 1;
 pub const LINK_VERSION: u32 = 1;
 pub const RING_VERSION: u32 = 1;
+pub const SMS_VERSION: u32 = 1;
+pub const CALLS_VERSION: u32 = 1;
+pub const MEDIA_VERSION: u32 = 1;
+pub const STORAGE_VERSION: u32 = 1;
+pub const SCREEN_VERSION: u32 = 1;
 
-/// What this device offers in its hello. Everything is offered both ways except the
-/// notifications source role, which only a shell that reads the platform's notifications can
-/// fill (`HubConfig.notification_source`).
-pub fn own_capabilities(notification_source: bool) -> Vec<Capability> {
+/// What this device offers in its hello. Everything is offered both ways except the source roles
+/// only a shell with the platform's access can fill: notifications (`notification_source`), SMS
+/// and calls (the phone line: `sms_source`, `calls_source`), media (`media_source`), storage
+/// (while a provider serves at least one root: `storage_source`) and the screen
+/// (`screen_source`; its sink role too only with `screen_sink`). A capability with no role is
+/// left out.
+pub fn own_capabilities(config: &HubConfig, storage_source: bool) -> Vec<Capability> {
     use CapabilityRole::{Sink, Source};
     let both = || vec![Source, Sink];
+    let sink_or_both = |source: bool| if source { both() } else { vec![Sink] };
     let cap = |id: &str, roles: Vec<CapabilityRole>, version: u32| Capability { id: id.into(), roles, version };
-    vec![
+    let screen: Vec<CapabilityRole> = [(config.screen_source, Source), (config.screen_sink, Sink)].into_iter().filter_map(|(on, r)| on.then_some(r)).collect();
+    let mut all = vec![
         cap(STATUS, both(), crate::status::CAPABILITY_VERSION),
         cap(CLIPBOARD, both(), CLIPBOARD_VERSION),
-        cap(NOTIFICATIONS, if notification_source { both() } else { vec![Sink] }, NOTIFICATIONS_VERSION),
+        cap(NOTIFICATIONS, sink_or_both(config.notification_source), NOTIFICATIONS_VERSION),
         cap(FILES, both(), FILES_VERSION),
         cap(LINK, both(), LINK_VERSION),
         cap(RING, both(), RING_VERSION),
-    ]
+        cap(SMS, sink_or_both(config.sms_source), SMS_VERSION),
+        cap(CALLS, sink_or_both(config.calls_source), CALLS_VERSION),
+        cap(MEDIA, sink_or_both(config.media_source), MEDIA_VERSION),
+        cap(STORAGE, sink_or_both(storage_source), STORAGE_VERSION),
+    ];
+    if !screen.is_empty() {
+        all.push(cap(SCREEN, screen, SCREEN_VERSION));
+    }
+    all
 }
 
 /// The role the other device must offer for this device to act as `mine`.
@@ -89,11 +114,39 @@ fn refusal(own: &[Capability], peer: &[Capability], disabled: &[String], cap: &s
 }
 
 impl Inner {
+    /// What this device offers now.
+    pub fn own_caps(&self) -> Vec<Capability> {
+        self.own_caps.read().unwrap().clone()
+    }
+
+    /// Whether this device offers `role` for `cap` now.
+    pub fn offers(&self, cap: &str, role: CapabilityRole) -> bool {
+        self.own_caps.read().unwrap().iter().any(|c| c.id == cap && c.has_role(role))
+    }
+
+    /// Recomputes what this device offers (storage depends on its provider); when it changed,
+    /// tells the shell (`self_changed`) and every connected device (a new hello).
+    pub fn refresh_own_caps(self: &Arc<Self>) {
+        let now = own_capabilities(&self.config, self.storage_available());
+        let changed = {
+            let mut caps = self.own_caps.write().unwrap();
+            let changed = *caps != now;
+            *caps = now;
+            changed
+        };
+        if changed {
+            self.ev.info(format!("[caps] storage is {} offered", if self.offers(STORAGE, CapabilityRole::Source) { "now" } else { "no longer" }));
+            self.emit_self();
+            let inner = self.clone();
+            self.rt.spawn(async move { inner.send_hello_to_all().await });
+        }
+    }
+
     /// Whether this device may act as `mine` for `cap` towards `peer` (see `allowed`).
     pub fn cap_allowed(&self, peer: &EndpointId, cap: &str, mine: CapabilityRole) -> bool {
         let trust = self.trust.lock().unwrap();
         match trust.get(&peer.to_string()) {
-            Some(d) => allowed(&self.own_caps, &d.capabilities, &d.disabled_capabilities, cap, mine),
+            Some(d) => allowed(&self.own_caps.read().unwrap(), &d.capabilities, &d.disabled_capabilities, cap, mine),
             None => false,
         }
     }
@@ -110,7 +163,7 @@ impl Inner {
         {
             let trust = self.trust.lock().unwrap();
             let d = trust.get(&id.to_string()).ok_or_else(|| CoreError::not_found("that device is not paired"))?;
-            if let Some(e) = refusal(&self.own_caps, &d.capabilities, &d.disabled_capabilities, cap, mine) {
+            if let Some(e) = refusal(&self.own_caps(), &d.capabilities, &d.disabled_capabilities, cap, mine) {
                 return Err(e);
             }
         }
@@ -136,6 +189,10 @@ impl Inner {
             NOTIFICATIONS => self.notification_message(s, m).await,
             FILES => self.files_message(s, m).await,
             LINK | RING => self.link_ring_message(s, m),
+            SMS => self.sms_message(s, m).await,
+            CALLS => self.calls_message(s, m).await,
+            MEDIA => self.media_message(s, m).await,
+            SCREEN => self.screen_message(s, m).await,
             _ => self.ev.debug(format!("[{}] ignoring {}", short(&s.peer), m.ty)),
         }
     }
@@ -150,9 +207,26 @@ impl Inner {
         let inner = self.clone();
         let s = s.clone();
         self.rt.spawn(async move {
-            inner.notifications_on_ready(&s).await;
+            // What this device holds as a source goes out first (current calls, what plays), so
+            // a sink sees a ringing phone at once; backfills follow.
+            inner.calls_on_ready(&s).await;
+            inner.media_on_ready(&s).await;
+            inner.sms_on_ready_source(&s).await;
             inner.files_on_ready(&s);
+            inner.notifications_on_ready(&s).await;
+            inner.sms_on_ready_sink(&s).await;
+            inner.calls_log_on_ready(&s).await;
+            inner.screen_on_ready(&s).await;
         });
+    }
+
+    /// Everything a capability does when the last session to a device ends: state that only
+    /// lives while connected (calls in progress, what plays) is dropped and views are told.
+    pub fn on_peer_lost(&self, peer: &EndpointId) {
+        self.ring_peer_lost(peer);
+        self.calls_peer_lost(peer);
+        self.media_peer_lost(peer);
+        self.screen_peer_lost(peer);
     }
 }
 
@@ -165,10 +239,19 @@ mod tests {
         Capability { id: id.into(), roles: roles.to_vec(), version: 1 }
     }
 
+    fn config(phone: bool) -> HubConfig {
+        let mut c = HubConfig::new("x", crate::types::DeviceType::Desktop);
+        c.notification_source = phone;
+        c.sms_source = phone;
+        c.calls_source = phone;
+        c.media_source = true;
+        c
+    }
+
     #[test]
     fn roles_and_switches_decide_both_directions() {
-        let phone = own_capabilities(true);
-        let pc = own_capabilities(false);
+        let phone = own_capabilities(&config(true), true);
+        let pc = own_capabilities(&config(false), false);
         // The phone sends notifications to the PC; the PC does not send its own.
         assert!(allowed(&phone, &pc, &[], NOTIFICATIONS, Source));
         assert!(allowed(&pc, &phone, &[], NOTIFICATIONS, Sink));
@@ -181,9 +264,21 @@ mod tests {
         assert!(!allowed(&phone, &pc, &off, CLIPBOARD, Source));
         assert!(!allowed(&phone, &pc, &off, CLIPBOARD, Sink));
         assert!(allowed(&phone, &pc, &off, FILES, Source), "only the switched-off capability is affected");
+        // SMS and calls flow from the phone only; media both ways when both report.
+        for c in [SMS, CALLS] {
+            assert!(allowed(&phone, &pc, &[], c, Source) && allowed(&pc, &phone, &[], c, Sink));
+            assert!(!allowed(&pc, &phone, &[], c, Source), "the PC has no phone line");
+        }
+        assert!(allowed(&pc, &phone, &[], MEDIA, Source) && allowed(&pc, &phone, &[], MEDIA, Sink));
+        // A 0.4.0 peer announces the phase 2 capabilities only: none of phase 3 goes to it.
+        let v4: Vec<Capability> = phone.iter().filter(|c| ![SMS, CALLS, MEDIA].contains(&c.id.as_str())).cloned().collect();
+        for c in [SMS, CALLS, MEDIA] {
+            assert!(!allowed(&pc, &v4, &[], c, Source) && !allowed(&pc, &v4, &[], c, Sink), "{c} is never sent to 0.4.0");
+        }
+        assert!(allowed(&pc, &v4, &[], NOTIFICATIONS, Sink), "phase 2 still works with it");
         // A phase 1 peer (core 0.2.1) announces only status.
         let old = vec![cap(STATUS, &[Source, Sink])];
-        for c in [CLIPBOARD, NOTIFICATIONS, FILES, LINK, RING] {
+        for c in [CLIPBOARD, NOTIFICATIONS, FILES, LINK, RING, SMS, CALLS, MEDIA] {
             assert!(!allowed(&pc, &old, &[], c, Source), "{c} is never sent to a phase 1 peer");
             assert!(!allowed(&pc, &old, &[], c, Sink));
         }

@@ -59,6 +59,8 @@ The features used many times a day.
 
 ## Phase 3: Screen and media
 
+**Status (2026-11-28, core 0.6.0, not released):** built on Windows and Android against the interface in [10 Phase 3 contract](10-phase3-contract.md): media control, browsing a device's storage, and a second way to see a screen that needs no debugging option (the device captures its own screen after its consent prompt, and takes touches through its accessibility service; this also lets the tablet view the phone). All of it has run only against a simulated phone (`axihub-cli simulate phone`) and in unit tests. Nothing in this status has been tested on a real phone or tablet yet, and Linux is untested.
+
 - Android screen view and control from Windows and Linux through scrcpy.
 - Wireless debugging kept alive, as far as S3 allows.
 - Media control across devices.
@@ -67,6 +69,8 @@ The features used many times a day.
 **Exit:** one click on an Android device opens its screen, after a phone reboot as well.
 
 ## Phase 4: Communication
+
+**Status (2026-11-28, core 0.6.0, not released):** built on Windows and Android: SMS conversations with history on every device and sending through the phone, call state and control (ring, answer, decline, dial, call history) on every device, and call audio on Windows through Bluetooth hands-free in a separate crate (`phoneline/`). Tested against a simulated phone and, for call audio, a scripted fake only: the Windows phone line needs a one-time package registration and the real phone, which has not been done with this code. What Android does not let a sideloaded, non-default app do (hold, swap, keypad tones, marking texts read) is refused in words. Contact photos and a contact list are not built. Linux calls (S6) are not started.
 
 - SMS conversations and sending from the computer.
 - Calls on Windows and Linux, depending on S5 and S6.
@@ -105,7 +109,7 @@ In whatever order proves most wanted:
 ## What to do next
 
 1. Done: the project was made public on 2026-11-14 under Apache-2.0, with the first release (0.4.0). Settle the folder layout from [03 Architecture](03-architecture.md) as the core and desktop app grow.
-2. Finish the phase 1 core and desktop app, then the Android app, with the Android pairing notification and the per-brand battery setup screen from the start.
+2. Test the 0.6.0 build on the real phone and tablet (it has only met a simulated phone): texts, calls and call audio, media, storage, and the screen without debugging, on ColorOS and HarmonyOS. Fix what that finds, then release it.
 3. Finish the open spike tests that change design choices: the overnight keep-alive on battery (S2), the reboot and ColorOS grant tests (S3), clipboard delivery on the tablet and Shizuku (S4), and answering and dialling from the PC (S5).
 4. Run S6 on the Linux machine, and the S1 tests on a LAN without internet and remotely.
 5. Answer the remaining open questions in [07 Decisions and open questions](07-decisions-and-open-questions.md).

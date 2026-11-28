@@ -15,6 +15,7 @@
 //!   --json               print events as JSON lines, exactly as the core emits them
 //!   --yes                answer every pairing question with yes (testing only)
 //!   --notif-source       act as a notification source (enables `notify post/remove`)
+//!   --sms-source, --calls-source, --media-source, --phone (all four), --model NAME
 //!   --mdns-service NAME  private mDNS service name (testing; real devices use axihub0)
 //!
 //! commands:
@@ -33,7 +34,8 @@
 //!   logs                       export the log and print the file's path
 //!   shell                      run the hub and read commands from stdin (all commands below,
 //!                              plus paired, nearby, ping, cap, pair, confirm <session> y|n, quit)
-//!   ... phase 2 commands: see usage.txt (clip, notify, send, transfers, transfer, files, link, ring)
+//!   ... phase 2 and 3 commands: see usage.txt (clip, notify, send, transfers, transfer, files,
+//!   link, ring; health, activity, sms, calls, media)
 //! ```
 //! `<device>` is a name, a full ID or an ID prefix of at least 6 characters.
 
@@ -43,6 +45,10 @@ use std::{
 };
 
 mod phase2;
+mod h264;
+mod phase3;
+mod simulate;
+mod view;
 
 use axihub_core::*;
 use tokio::{
@@ -66,6 +72,12 @@ struct Opts {
     set_name: Option<String>,
     set_start_at_login: Option<bool>,
     notif_source: bool,
+    sms_source: bool,
+    calls_source: bool,
+    media_source: bool,
+    model: String,
+    screen_sink: bool,
+    screen_source: bool,
     mdns_service: Option<String>,
     args: Vec<String>,
 }
@@ -111,6 +123,12 @@ fn parse_args() -> Opts {
         set_name: None,
         set_start_at_login: None,
         notif_source: false,
+        sms_source: false,
+        calls_source: false,
+        media_source: false,
+        model: String::new(),
+        screen_sink: false,
+        screen_source: false,
         mdns_service: None,
         args: vec![],
     };
@@ -139,13 +157,24 @@ fn parse_args() -> Opts {
             "--count" => o.count = val().parse().unwrap_or_else(|_| usage()),
             "--open" => o.open = true,
             "--set-name" => o.set_name = Some(val()),
-            "--start-at-login" => o.set_start_at_login = Some(parse_bool(&val())),
             "--notif-source" => o.notif_source = true,
+            "--screen-sink" => o.screen_sink = true,
+            "--screen-source" => o.screen_source = true,
+            "--sms-source" => o.sms_source = true,
+            "--calls-source" => o.calls_source = true,
+            "--media-source" => o.media_source = true,
+            "--phone" => {
+                o.notif_source = true;
+                o.sms_source = true;
+                o.calls_source = true;
+                o.media_source = true;
+            }
+            "--model" => o.model = val(),
             "--mdns-service" => o.mdns_service = Some(val()),
             "-h" | "--help" => usage(),
             // Options of the phase 2 commands, parsed with the command (phase2::Cmd).
-            _ if phase2::FLAGS.iter().any(|(f, _)| *f == a) => {
-                let takes = phase2::FLAGS.iter().any(|(f, v)| *f == a && *v);
+            _ if phase2::FLAGS.iter().chain(phase3::FLAGS).chain(simulate::FLAGS).any(|(f, _)| *f == a) => {
+                let takes = phase2::FLAGS.iter().chain(phase3::FLAGS).chain(simulate::FLAGS).any(|(f, v)| *f == a && *v);
                 if takes {
                     let v = val();
                     o.args.push(a);
@@ -167,6 +196,22 @@ fn parse_args() -> Opts {
 #[tokio::main]
 async fn main() -> ExitCode {
     let o = parse_args();
+    // `simulate h264 <file>`: a test stream for an independent decoder, without a hub.
+    if let [s, h, file] = o.args.iter().map(String::as_str).collect::<Vec<_>>().as_slice()
+        && *s == "simulate"
+        && *h == "h264"
+    {
+        return match simulate::write_test_stream(std::path::Path::new(file), 90) {
+            Ok(()) => {
+                println!(">>> wrote 90 frames ({}x{}, 6 s at 15 fps) to {file}", simulate::SCREEN_W, simulate::SCREEN_H);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let mut cfg = HubConfig::new(o.data_dir.clone(), o.device_type);
     cfg.default_device_name = o.name.clone();
     cfg.app_version = format!("cli {}", env!("CARGO_PKG_VERSION"));
@@ -174,9 +219,24 @@ async fn main() -> ExitCode {
     cfg.log_level = o.log;
     cfg.iroh_log_filter = o.iroh_log.clone();
     cfg.notification_source = o.notif_source;
+    cfg.sms_source = o.sms_source;
+    cfg.calls_source = o.calls_source;
+    cfg.media_source = o.media_source;
+    cfg.model = o.model.clone();
+    cfg.screen_sink = o.screen_sink;
+    cfg.screen_source = o.screen_source;
+    // `simulate phone|tablet`: the roles, model and status of a simulated device.
+    let sim = match o.args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["simulate", kind, ..] => match simulate::Kind::parse(kind) {
+            Some(k) => Some(simulate::prepare(k, &mut cfg)),
+            None => usage(),
+        },
+        _ => None,
+    };
     let options = StartOptions {
         settings: o.local_only.map(|v| SettingsPatch { local_network_only: Some(v), ..Default::default() }),
         mdns_service: o.mdns_service.clone(),
+        status_provider: sim.as_ref().map(|s| s.status.clone()),
         ..Default::default()
     };
     let hub = match Hub::start(cfg, options).await {
@@ -193,9 +253,16 @@ async fn main() -> ExitCode {
             println!("{}", format_log_line(&e));
         }
     }
-    let shell = o.args.first().is_some_and(|a| a == "shell");
+    let shell = o.args.first().is_some_and(|a| a == "shell" || a == "simulate");
     let printer = tokio::spawn(print_events(hub.clone(), rx, o.json, o.yes, shell));
-    let code = match run(&hub, &o).await {
+    let result = match sim {
+        Some(prep) => match phase2::Cmd::parse(&o.args) {
+            Ok(cmd) => simulate::run(&hub, prep, &cmd, &o.data_dir).await,
+            Err(e) => Err(e),
+        },
+        None => run(&hub, &o).await,
+    };
+    let code = match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -220,6 +287,7 @@ async fn run(hub: &Hub, o: &Opts) -> Result<(), String> {
             println!("data dir      {}", hub.data_dir().display());
             println!("settings      local_network_only={} start_at_login={}", s.local_network_only, s.start_at_login);
             println!("endpoint      {} (the LAN advertisement is filtered; see the [mdns] line)", hub.local_addrs().join(" "));
+            println!("model         {}", me.model.as_deref().unwrap_or("(none)"));
             println!("core          {}", core_version());
             Ok(())
         }
@@ -348,7 +416,7 @@ async fn run(hub: &Hub, o: &Opts) -> Result<(), String> {
             let cmd = phase2::Cmd::parse(&o.args)?;
             // Let the connection manager connect first: most commands need the other device.
             tokio::time::sleep(Duration::from_millis(500)).await;
-            match phase2::execute(hub, &cmd, true).await {
+            match execute_any(hub, &cmd, true).await {
                 Some(r) => r,
                 None => usage(),
             }
@@ -363,7 +431,7 @@ async fn shell(hub: &Hub, o: &Opts) -> Result<(), String> {
         ">>> shell on '{}' {}{}; type 'help'. Pairing is {}.",
         hub.get_self().name,
         hub.get_self().id,
-        if o.notif_source { " (notification source)" } else { "" },
+        roles(o),
         if o.open { "open" } else { "closed (--open to accept requests)" }
     );
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -376,48 +444,56 @@ async fn shell(hub: &Hub, o: &Opts) -> Result<(), String> {
             _ = tokio::signal::ctrl_c() => return Ok(()),
         };
         let words = phase2::split_line(&line);
-        let w: Vec<&str> = words.iter().map(String::as_str).collect();
-        let r: Result<(), String> = match w.as_slice() {
-            [] => Ok(()),
-            ["quit"] | ["exit"] => return Ok(()),
-            ["help"] => {
-                println!("{}", include_str!("usage.txt"));
-                Ok(())
-            }
-            ["paired"] => {
-                print_paired(&hub.list_paired());
-                Ok(())
-            }
-            ["nearby"] => {
-                for d in hub.list_nearby() {
-                    println!("    '{}' ({}) {} paired={}", d.name, d.device_type.as_str(), d.id, d.paired);
-                }
-                Ok(())
-            }
-            ["ping", target] => match phase2::device(hub, target) {
-                Ok(id) => hub.ping(&id).await.map(|p| println!(">>> ping {:.1} ms {:?}", p.rtt_ms, p.path)).map_err(|e| e.to_string()),
-                Err(e) => Err(e),
-            },
-            ["cap", target, cap, onoff] => match (phase2::device(hub, target), phase2::parse_bool(onoff)) {
-                (Ok(id), Ok(on)) => hub.set_capability_enabled(&id, cap, on).map_err(|e| e.to_string()),
-                (Err(e), _) | (_, Err(e)) => Err(e),
-            },
-            ["pair", target] => match wait_nearby(hub, target, 10).await {
-                Some(id) => hub.pair_with_nearby(&id).await.map(|s| println!(">>> pairing {}", s.session_id)).map_err(|e| e.to_string()),
-                None => Err(format!("'{target}' is not nearby")),
-            },
-            ["confirm", session, answer] => {
-                let yes = matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes" | "true" | "1" | "on");
-                hub.confirm_pairing(session, yes).map_err(|e| e.to_string())
-            }
-            _ => match phase2::Cmd::parse(&words) {
-                Ok(cmd) => phase2::execute(hub, &cmd, false).await.unwrap_or_else(|| Err("unknown command; type 'help'".into())),
-                Err(e) => Err(e),
-            },
-        };
-        if let Err(e) = r {
+        if matches!(words.first().map(String::as_str), Some("quit" | "exit")) {
+            return Ok(());
+        }
+        if let Err(e) = shell_line(hub, &words).await {
             println!(">>> error: {e}");
         }
+    }
+}
+
+/// One line of shell input (everything but `quit`): also used by `simulate`.
+pub async fn shell_line(hub: &Hub, words: &[String]) -> Result<(), String> {
+    let w: Vec<&str> = words.iter().map(String::as_str).collect();
+    match w.as_slice() {
+        [] => Ok(()),
+        ["help"] => {
+            println!("{}", include_str!("usage.txt"));
+            Ok(())
+        }
+        ["paired"] => {
+            print_paired(&hub.list_paired());
+            Ok(())
+        }
+        ["nearby"] => {
+            for d in hub.list_nearby() {
+                println!("    '{}' ({}) {} paired={}", d.name, d.device_type.as_str(), d.id, d.paired);
+            }
+            Ok(())
+        }
+        ["ping", target] => match phase2::device(hub, target) {
+            Ok(id) => hub.ping(&id).await.map(|p| println!(">>> ping {:.1} ms {:?}", p.rtt_ms, p.path)).map_err(|e| e.to_string()),
+            Err(e) => Err(e),
+        },
+        ["cap", target, cap, onoff] => match (phase2::device(hub, target), phase2::parse_bool(onoff)) {
+            (Ok(id), Ok(on)) => hub.set_capability_enabled(&id, cap, on).map_err(|e| e.to_string()),
+            (Err(e), _) | (_, Err(e)) => Err(e),
+        },
+        ["pair", target] => match wait_nearby(hub, target, 10).await {
+            Some(id) => hub.pair_with_nearby(&id).await.map(|s| println!(">>> pairing {}", s.session_id)).map_err(|e| e.to_string()),
+            None => Err(format!("'{target}' is not nearby")),
+        },
+        ["offer"] => hub.create_pairing_offer().map(|o| println!(">>> TOKEN {}", o.token)).map_err(|e| e.to_string()),
+        ["accept", token] => hub.accept_pairing_token(token).await.map(|s| println!(">>> pairing {}", s.session_id)).map_err(|e| e.to_string()),
+        ["confirm", session, answer] => {
+            let yes = matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes" | "true" | "1" | "on");
+            hub.confirm_pairing(session, yes).map_err(|e| e.to_string())
+        }
+        _ => match phase2::Cmd::parse(words) {
+            Ok(cmd) => execute_any(hub, &cmd, false).await.unwrap_or_else(|| Err("unknown command; type 'help'".into())),
+            Err(e) => Err(e),
+        },
     }
 }
 
@@ -539,7 +615,7 @@ async fn print_events(hub: Hub, mut rx: broadcast::Receiver<HubEvent>, json: boo
         if json {
             println!("{}", serde_json::to_string(&ev).unwrap_or_default());
         }
-        if !json && phase2::print_event(&hub, &ev) {
+        if !json && (phase2::print_event(&hub, &ev) || phase3::print_event(&hub, &ev) || view::print_event(&hub, &ev)) {
             continue;
         }
         match ev {
@@ -592,4 +668,21 @@ async fn print_events(hub: Hub, mut rx: broadcast::Receiver<HubEvent>, json: boo
             _ => {}
         }
     }
+}
+
+/// Runs a phase 2 or phase 3 command; `None` if the words are neither.
+async fn execute_any(hub: &Hub, cmd: &phase2::Cmd, one_shot: bool) -> Option<Result<(), String>> {
+    match phase2::execute(hub, cmd, one_shot).await {
+        Some(r) => Some(r),
+        None => phase3::execute(hub, cmd, one_shot).await,
+    }
+}
+
+/// The source roles this hub plays, for the shell's banner.
+fn roles(o: &Opts) -> String {
+    let roles: Vec<&str> = [(o.notif_source, "notifications"), (o.sms_source, "sms"), (o.calls_source, "calls"), (o.media_source, "media")]
+        .into_iter()
+        .filter_map(|(on, r)| on.then_some(r))
+        .collect();
+    if roles.is_empty() { String::new() } else { format!(" (source of {})", roles.join(", ")) }
 }

@@ -66,6 +66,8 @@ const SILENCE_CONFIRM: Duration = Duration::from_secs(3);
 const VISIBLE_ATTEMPTS: u32 = 3;
 /// `paired_changed` caused only by a change of a device's addresses goes out at most this often.
 const ADDR_EMIT_INTERVAL: Duration = Duration::from_secs(3);
+/// A model name from a hello is cut to this many characters.
+const MAX_MODEL: usize = 128;
 
 /// Connection state of one paired device.
 #[derive(Default)]
@@ -142,6 +144,10 @@ impl Inner {
             self.flush_pending_addresses();
             self.sweep_pairing();
             self.check_liveness();
+            self.check_network_health();
+            self.sms_sweep();
+            self.activity_sweep();
+            self.screen_sweep().await;
             for id in self.due_dials() {
                 tokio::spawn(self.clone().dial_task(id));
             }
@@ -232,13 +238,18 @@ impl Inner {
     // ---------- sessions ----------
 
     pub fn hello_body(&self) -> Value {
-        json!({
+        let mut v = json!({
             "name": self.device_name(),
             "device_type": self.device_type.as_str(),
             "platform": Platform::current().as_str(),
             "app_version": self.app_version,
-            "capabilities": self.own_caps.iter().map(WireCapability::from).collect::<Vec<_>>(),
-        })
+            "capabilities": self.own_caps().iter().map(WireCapability::from).collect::<Vec<_>>(),
+        });
+        // 0.6.0: the model, only when known (older cores ignore it either way).
+        if let Some(m) = &self.model {
+            v["model"] = json!(m);
+        }
+        v
     }
 
     /// Runs a hub session on a connection to a paired device: sends hello (and a ping, which
@@ -294,6 +305,7 @@ impl Inner {
         self.send_initial_status(&session).await;
         // Data streams the other device opens (phase 2 capabilities; phase 1 peers open none).
         tokio::spawn(self.clone().accept_streams(session.clone()));
+        self.activity_online(&session.peer);
         self.on_session_ready(&session);
         Ok(session)
     }
@@ -308,6 +320,7 @@ impl Inner {
         };
         if changed {
             self.emit_paired();
+            self.phone_apps_refresh(Some(peer));
         }
     }
 
@@ -504,7 +517,8 @@ impl Inner {
         if was_registered && now_offline {
             self.emit_paired();
             self.wake.notify_one();
-            self.ring_peer_lost(&s.peer);
+            self.on_peer_lost(&s.peer);
+            self.activity_offline(&s.peer);
         }
     }
 
@@ -603,6 +617,7 @@ impl Inner {
                     capabilities: r.capabilities,
                     disabled_capabilities: r.disabled_capabilities,
                     addresses,
+                    model: r.model,
                 }
             })
             .collect();
@@ -677,6 +692,7 @@ impl Inner {
                 pc.status = None;
             }
             self.emit_paired();
+            self.phone_apps_refresh(Some(&id));
         }
         Ok(())
     }
@@ -757,8 +773,10 @@ impl Inner {
         };
         if removed {
             self.peers.lock().unwrap().remove(id);
+            self.record_activity("unpaired", Some(id), &[]);
             self.emit_paired();
             self.emit_nearby();
+            self.phone_apps_refresh(Some(id));
         }
         removed
     }
@@ -909,12 +927,14 @@ fn hello_info(m: &Envelope) -> HelloInfo {
         platform: String::new(),
         app_version: String::new(),
         capabilities: vec![],
+        model: None,
     });
     HelloInfo {
         name: body.name,
         device_type: DeviceType::parse_lenient(&body.device_type),
         platform: Platform::parse(&body.platform),
         capabilities: body.capabilities.iter().map(|c| c.to_capability()).collect(),
+        model: body.model.map(|m| m.trim().chars().take(MAX_MODEL).collect::<String>()).filter(|m| !m.is_empty() && !m.chars().any(char::is_control)),
     }
 }
 

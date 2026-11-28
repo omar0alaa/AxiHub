@@ -11,8 +11,9 @@
 //!   not switched `status` off. Received only from devices that offer the `source` role and are
 //!   not switched off; otherwise ignored.
 //!
-//! Wire message `status.update {battery_percent, charging, network, updated_at}` (new in this
-//! core; the S2 test app announces no capabilities, so it never receives it).
+//! Wire message `status.update {battery_percent, charging, network, updated_at, wifi_name}` (new in this
+//! core; the S2 test app announces no capabilities, so it never receives it; `wifi_name` is 0.6.0
+//! and left out when unknown).
 
 use std::{
     collections::HashMap,
@@ -63,7 +64,10 @@ pub struct SystemStatusProvider;
 impl StatusProvider for SystemStatusProvider {
     fn current_status(&self) -> LocalStatus {
         let (battery_percent, charging) = battery();
-        LocalStatus { battery_percent, charging, network: network_kind() }
+        // The Wi-Fi name is left to the shells: reading it needs the location permission on Windows 11
+        // (24H2 and later, which may prompt the user) and on Android. A shell that has it wraps this
+        // provider and fills `wifi_name`.
+        LocalStatus { battery_percent, charging, network: network_kind(), wifi_name: None }
     }
 }
 
@@ -189,11 +193,16 @@ impl StatusState {
 
     /// Records a fresh reading. Returns true if it differs from the last one.
     fn record(&self, s: &LocalStatus) -> bool {
+        let wifi_name = s
+            .wifi_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|w| !w.is_empty() && w.len() <= crate::protocol::MAX_WIFI_NAME && !w.chars().any(char::is_control))
+            .map(str::to_string);
         let mut st = self.inner.lock().unwrap();
-        let same = st
-            .current
-            .as_ref()
-            .is_some_and(|c| c.battery_percent == s.battery_percent && c.charging == s.charging && c.network == s.network);
+        let same = st.current.as_ref().is_some_and(|c| {
+            c.battery_percent == s.battery_percent && c.charging == s.charging && c.network == s.network && c.wifi_name == wifi_name
+        });
         if same {
             return false;
         }
@@ -203,6 +212,7 @@ impl StatusState {
             battery_percent: s.battery_percent.map(|b| b.min(100)),
             charging: s.charging,
             network: s.network,
+            wifi_name,
             updated_at,
         });
         true
@@ -319,7 +329,10 @@ impl Inner {
             let mut peers = self.peers.lock().unwrap();
             let Some(pc) = peers.get_mut(peer) else { return };
             let changed = pc.status.as_ref().is_none_or(|old| {
-                old.battery_percent != st.battery_percent || old.charging != st.charging || old.network != st.network
+                old.battery_percent != st.battery_percent
+                    || old.charging != st.charging
+                    || old.network != st.network
+                    || old.wifi_name != st.wifi_name
             });
             pc.status = Some(st);
             changed
@@ -343,7 +356,7 @@ mod tests {
         let st = StatusState::new(Arc::new(NoStatusProvider));
         let (a, b) = (peer(1), peer(2));
         let t0 = Instant::now();
-        let s = LocalStatus { battery_percent: Some(50), charging: Some(false), network: Some(NetworkKind::Wifi) };
+        let s = LocalStatus { battery_percent: Some(50), charging: Some(false), network: Some(NetworkKind::Wifi), wifi_name: None };
         assert!(st.record(&s));
         assert!(!st.record(&s), "same reading is not a change");
         let (cur, due, wait) = st.take_due(t0, &[a]);
@@ -371,6 +384,19 @@ mod tests {
         // A device seen for the first time gets it at once.
         assert_eq!(st.take_due(t0 + Duration::from_secs(51), &[peer(3)]).1, vec![peer(3)]);
     }
+    #[test]
+    fn the_wifi_name_is_part_of_the_status() {
+        let st = StatusState::new(Arc::new(NoStatusProvider));
+        let s = LocalStatus { battery_percent: Some(50), charging: None, network: Some(NetworkKind::Wifi), wifi_name: None };
+        assert!(st.record(&s));
+        assert!(st.record(&LocalStatus { wifi_name: Some(" Home network ".into()), ..s.clone() }), "a new network name is a change");
+        assert_eq!(st.current().unwrap().wifi_name.as_deref(), Some("Home network"), "trimmed");
+        assert!(!st.record(&LocalStatus { wifi_name: Some("Home network".into()), ..s.clone() }));
+        // Nonsense from a provider reads as unknown.
+        assert!(st.record(&LocalStatus { wifi_name: Some("bad\nname".into()), ..s }));
+        assert_eq!(st.current().unwrap().wifi_name, None);
+    }
+
     #[test]
     fn windows_power_status() {
         assert_eq!(windows_power(1, 128, 255), (None, None)); // desktop, no battery

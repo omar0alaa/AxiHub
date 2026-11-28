@@ -41,6 +41,7 @@ async fn start_with(dir: &str, name: &str, service: &str, self_check: Option<Sel
         settings: Some(SettingsPatch { local_network_only: Some(true), ..Default::default() }),
         mdns_service: Some(service.into()),
         self_check,
+        timing: None,
     };
     Hub::start(cfg, opts).await.expect("hub starts")
 }

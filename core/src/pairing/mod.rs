@@ -262,6 +262,8 @@ impl Inner {
     pub(crate) fn remember(&self, peer: &EndpointId, name: &str, device_type: DeviceType, method: PairingMethod) -> anyhow::Result<()> {
         self.trust.lock().unwrap().add(&peer.to_string(), name, device_type, method, crate::time::now_ms())?;
         self.ev.info(format!("[pair] PAIRED with '{name}' {peer} ({method:?})"));
+        let how = if method == PairingMethod::Code { "code" } else { "token" };
+        self.record_activity("paired", Some(peer), &[("method", how.to_string())]);
         self.emit_paired();
         self.emit_nearby();
         Ok(())

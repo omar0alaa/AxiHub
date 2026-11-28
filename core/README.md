@@ -1,6 +1,6 @@
 # axihub-core
 
-The shared core of AxiHub. Phase 1: identity, local discovery, pairing, the connection manager, the hello and capability exchange, the `status` capability, settings and logs ([docs/08-app-contract.md](../docs/08-app-contract.md)). Phase 2 (core 0.3.0): the capability framework, clipboard, notifications with history, files and links, and ring ([docs/09-phase2-contract.md](../docs/09-phase2-contract.md); see [Phase 2](#phase-2) below). Core 0.4.0 (2026-11-14) is a batch of requests from the shells: a paired device's addresses, a stable nearby list, one `transfer_changed` per real change, a `transfers_cleared` event, Kotlin defaults on the patch records and a per-item callback for outgoing transfers; see [Changes in 0.4.0](#changes-in-040).
+The shared core of AxiHub. Phase 1: identity, local discovery, pairing, the connection manager, the hello and capability exchange, the `status` capability, settings and logs ([docs/08-app-contract.md](../docs/08-app-contract.md)). Phase 2 (core 0.3.0): the capability framework, clipboard, notifications with history, files and links, and ring ([docs/09-phase2-contract.md](../docs/09-phase2-contract.md); see [Phase 2](#phase-2) below). Core 0.4.0 (2026-11-14) is a batch of requests from the shells: a paired device's addresses, a stable nearby list, one `transfer_changed` per real change, a `transfers_cleared` event, Kotlin defaults on the patch records and a per-item callback for outgoing transfers; see [Changes in 0.4.0](#changes-in-040). Core 0.6.0 (2026-11-28) adds phase 3 ([docs/10-phase3-contract.md](../docs/10-phase3-contract.md)): SMS with history, calls, media, and the gaps the desktop rebuild found (device model, Wi-Fi name, network health, the clipboard per device, a source's notification apps from afar, the activity record); see [Phase 3](#phase-3). Storage and the screen without debugging (also phase 3) are not built yet.
 
 One implementation, two front doors, one set of types:
 
@@ -15,7 +15,7 @@ The contract's types live in `src/types.rs` and nowhere else. They derive serde 
 
 ```powershell
 cargo build                      # workspace: core + cli
-cargo test --workspace           # unit tests and the integration tests (about 1.5 min)
+cargo test --workspace           # unit tests and the integration tests (about 2.5 min)
 cargo ndk -t arm64-v8a --platform 29 check -p axihub-core   # Android type check
 ```
 
@@ -58,6 +58,8 @@ let mut events = hub.subscribe();
 | `self_check: Option<SelfCheck>` | Discovery self-check timing: check every 10 s, rebuild after 45 s without sending. Tests shorten it |
 
 Phase 2 added two `HubConfig` fields, both with defaults, so `HubConfig::new` callers and Kotlin constructor calls compile unchanged: `notification_source` (default false; true on Android: announce the `notifications` source role and allow `notification_posted`) and `default_receive_dir` (the platform's default folder for received files; empty: `XDG_DOWNLOAD_DIR/AxiHub` when set, else `USERPROFILE`/`HOME` + `Downloads/AxiHub`; `<data_dir>/received` on Android).
+
+Phase 3 (0.6.0) added four more, with defaults: `sms_source`, `calls_source`, `media_source` (announce that source role and allow its commands) and `model` (sent in the hello; empty: unknown, cut to 128 characters).
 
 `start` returns once the endpoint is bound. It never waits for the internet and never calls `Endpoint::online()`.
 
@@ -216,7 +218,7 @@ Foreign traits (Kotlin implements them; Rust can too): `TransferSource.read(item
 ### Notification history: storage and encryption
 
 - `<data_dir>/history.db`, SQLite, one connection behind a mutex, `secure_delete` on (deleted rows are zeroed in the file). Tables: `items` (collection, source, key, seq, app ID and name, times, active, keep, icon hash, encrypted body), `sync` (per source: epoch and highest contiguous seq held), `pending_dismiss`, `groups` (this device's apps and modes), `policy` (each source's non-`sync` apps), `meta` (own epoch and seq counter per collection, key check).
-- Generic over `collection` (`notifications` now, `sms` in phase 4): sequence numbers, epochs, sync positions, groups and the backfill exchange are per collection.
+- Generic over `collection` (`notifications`, and since 0.6.0 `sms` and `calls`; see [Phase 3](#phase-3)): sequence numbers, epochs, sync positions, groups and the backfill exchange are per collection.
 - **Encryption.** Title, text and action labels (the body) are encrypted with AES-256-GCM. Key: `BLAKE3 derive_key("AxiHub history at rest v1", device secret key)` gives a master key; each collection's key is `BLAKE3 keyed_hash(master, collection)`. Each body has a random 96-bit nonce and is authenticated with `collection \0 source \0 key` as associated data, so a body cannot be moved to another row. A check value detects a store written under another secret (a new identity): it is emptied, since none of it is readable.
 - **What an attacker with the data directory but not the secret can read:** which devices sent notifications; each notification's key (on Android it contains the package name), sequence number, app ID and name, post and dismissal times, state, whether it is kept, and its icon hash; the icons themselves (`<data_dir>/icons/*.png`, plain PNG, which can include contact photos); the app list and modes; the last few clipboard images and long texts of the current run (`<data_dir>/clipboard/`, plain, emptied at start); settings. **Cannot read:** titles, texts and action labels, nor alter one without detection.
 - **Where the secret lives decides this:** on Windows it is DPAPI-protected (`secret_key.dpapi`), so the data directory alone does not give it. With the plain-file fallback (`secret_key.hex`: Linux until its store exists, Android when the app passes no `SecretStore`) the secret sits in the same directory and the encryption protects nothing against someone holding the directory.
@@ -253,6 +255,110 @@ Android:
 7. Links by `openLinks`; ring at alarm volume, `ringEnded` when silenced.
 8. Regenerate the Kotlin bindings (the phase 1 bindings lack every phase 2 type and method; `HubConfig` gained two fields with defaults).
 9. (0.4.0) Optionally pass a `TransferItemObserver` to `sendStreams` and close the file descriptor of an item in `itemFinished`; drop the ids of `TransfersCleared` from the transfers list; `PairedDevice.addresses` is there to match devices to adb entries or to show.
+
+## Phase 3
+
+Core 0.6.0 (2026-11-28). The contract is [10](../docs/10-phase3-contract.md), the wire messages [04](../docs/04-protocol.md#phase-3-messages-as-built-core-060-2026-11-28).
+
+### Commands
+
+Same names as the contract. `Hub` methods are sync unless marked async; `AxiHub` (UniFFI) has the same methods, all blocking, with `String`/`Option<String>` arguments (`add_activity` takes a `Map<String, String>` in Kotlin).
+
+| Contract command | `Hub` (Rust) | Notes |
+|---|---|---|
+| `get_network_health` | `-> NetworkHealth` | Local reads only |
+| `get_last_clipboard_for` | `(&str) -> Result<Option<ClipboardRecord>>` | This run only |
+| `list_remote_notification_apps` | async `(source) -> Result<Vec<NotificationApp>>` | A data-stream request to the source; `Failed` for a 0.4.0 source |
+| `set_remote_notification_app_mode` | async `(source, app_id, NotificationAppMode)` | `Failed` when the source refuses |
+| `list_activity` / `clear_activity` / `add_activity` | `(Option<&str>, Option<u64>, u32)` / `(Option<&str>) -> u32` / `(kind, Option<&str>, HashMap<String, String>) -> ActivityEntry` | |
+| `sms_upsert` / `sms_removed` | `(Vec<PostedSms>)` / `(Vec<String>)` | Needs `sms_source`. At most 500 per call, one transaction each |
+| `sms_set_info` | `(Option<String>, Vec<SimInfo>)` | |
+| `sms_send_result` | async `(request_id, bool, Option<String>, Option<String>)` | |
+| `list_sms_threads` | `(source, Option<u64>, Option<&str>, u32, Option<&str>) -> Vec<SmsThread>` | Cursor: the last thread's `last.time` and `thread` |
+| `list_sms` | `(source, thread, Option<u64>, Option<&str>, u32) -> Vec<SmsMessage>` | Cursor: the last message's `time` and `id` |
+| `send_sms` | async `(source, address, body, Option<u32>) -> SmsSendRequest` | Returns in `Queued` |
+| `sms_mark_read` | async `(source, thread)` | |
+| `list_sms_sims` / `clear_sms_history` | `(source)` / `(Option<&str>)` | |
+| `get_phone_apps` | `(source) -> PhoneApps` | A phone's `messaging_app_id` and `dialer_app_id` (each `None` while unknown or while `sms` / `calls` is off for it), to hide those apps' notifications from its notification list; `PhoneAppsChanged` when it changes |
+| `get_sms_settings` / `update_sms_settings` | `(SmsSettingsPatch)` | |
+| `calls_set` / `calls_set_info` | `(Vec<PostedCall>)` / `(Option<String>)` | Needs `calls_source` |
+| `call_log_upsert` / `call_log_removed` | `(Vec<PostedCallRecord>)` / `(Vec<String>)` | |
+| `call_request_result` | async `(request_id, bool, Option<String>)` | |
+| `list_calls` | `(Option<&str>) -> Vec<CallInfo>` | |
+| `call_action` / `dial` | async `(source, call_id, CallAction)` / `(source, number, Option<u32>)` | Wait for the phone's answer, at most 10 s |
+| `list_call_history` | `(source, Option<u64>, Option<&str>, u32, Option<&str>) -> Vec<CallRecord>` | Cursor: `time` and `id` |
+| `media_set` / `media_art` | `(Vec<PostedMediaSession>, Option<MediaVolume>)` / `(art_key, Vec<u8>)` | Needs `media_source` |
+| `list_media` / `get_media` | `-> Vec<MediaState>` / `(source) -> Option<MediaState>` | |
+| `media_command` / `set_media_volume` | async `(source, session_id, MediaAction, Option<u64>)` / `(source, u32)` | |
+| `get_media_art` / `get_media_art_bytes` | `(&str) -> Result<Option<String>>` / `Result<Option<Vec<u8>>>` | `<data_dir>/art/<hash>.png` or `.jpg` |
+| `set_storage_provider` | `(Option<Arc<dyn StorageProvider>>)` | Android. `None`: nothing served on Android, the built-in provider on desktops |
+| `get_storage_settings` / `update_storage_settings` | `-> StorageSettings` / `(StorageSettingsPatch)` | The built-in provider's shared folders |
+| `storage_roots` / `storage_list` | async `(device) -> Vec<StorageRoot>` / `(device, root, path, Option<&str>, u32, StorageSort, bool) -> StorageListing` | |
+| `storage_thumbnail` / `storage_thumbnail_bytes` | async `(device, root, path, u32) -> Option<String>` / `Option<Vec<u8>>` | `<data_dir>/thumbs/` |
+| `storage_fetch` | async `(device, root, &[String], Option<&str>) -> Transfer` | `origin: Storage` |
+| `storage_open` | async `(device, root, path) -> String` | `<data_dir>/open/`, at most 256 MiB |
+| `send_files_to` | async `(device, &[String], root, dir_path) -> Transfer` | |
+| `screen_start` | async `(device, ScreenRequest, Arc<dyn ScreenPacketSink>) -> ScreenSession` | Needs `screen_sink` |
+| `screen_stop` / `screen_input` / `screen_request_keyframe` | async `(session)` / `(session, Vec<ScreenInput>)` / `(session)` | `screen_stop` works on both roles |
+| `list_screen_sessions` | `-> Vec<ScreenSession>` | Not ended, both roles |
+| `screen_accept` | async `(session, i32, i32, i32, bool, ScreenControl, Arc<dyn ScreenSourceHandler>)` | Needs `screen_source` |
+| `screen_decline` / `screen_end` | async `(session, reason)` | |
+| `screen_push_video` / `screen_push_audio` | `(session, bool, bool, i64, Vec<u8>)` / `(session, i64, Vec<u8>)` | Sync: a short lock, never the network (encoder and sound threads) |
+| `screen_source_changed` | async `(session, i32, i32, i32, ScreenControl)` | |
+
+Foreign traits (Kotlin implements them): `StorageProvider` (`roots`, `list`, `stat`, `read`, `thumbnail`, `create`, `write`, `finish`, `abort`, failing with `FileAccessError`; called on blocking-pool threads), `ScreenPacketSink` (`video`, `audio`, `ended`) and `ScreenSourceHandler` (`input`, `keyframe_requested`, `set_bitrate`), both called on one thread per session, in order, never under a core lock. Their numeric types (`Int`, `Long`, `Float` in Kotlin) match the Android screen engine's own contract (`ScreenContract.kt`), checked against bindings generated on 2026-11-28. The built-in desktop provider is `DirStorageProvider` (public, for tests and tools).
+
+### Events
+
+`HubEvent` gained `NetworkHealthChanged`, `ClipboardExchanged`, `RemoteNotificationAppsChanged`, `ActivityAdded`, `SmsChanged`, `SmsRemoved`, `SmsHistoryChanged`, `SmsSendChanged`, `SmsSendRequested`, `SmsMarkReadRequested`, `CallsChanged`, `CallHistoryChanged`, `CallActionRequested`, `DialRequested`, `MediaChanged`, `MediaArtRequested`, `MediaCommandRequested`, `MediaVolumeRequested`, `ScreenChanged`, `ScreenStartRequested`, `ScreenStopped`, `PhoneAppsChanged` (JSON names in 10). A Rust `match` on `HubEvent` needs arms for them or a wildcard. On Android a batch keeps only the last `NetworkHealthChanged`, and the last `MediaChanged` of each source; `CallsChanged` and the screen events are never dropped. The first batch after start also carries the current `NetworkHealthChanged`.
+
+### How it is built
+
+- **Capabilities** (`caps.rs`): `own_capabilities(&HubConfig)` now takes the configuration. `sms`, `calls` and `media` are offered as sink by every device and as source with their flag; `notifications` is version 2. When a session becomes ready, a source first sends what it holds (calls in progress, what plays, the SMS info), then the sink's backfills run (notifications, SMS, call log). When the last session to a device ends, `on_peer_lost` drops that device's calls and media (with an event) and its ring state.
+- **Synced collections** (`synced.rs`): SMS and the call log are history collections like notifications (per-collection `seq`, epoch, `history.fetch` backfill), with a generic source rule (store and give a new `seq` only on a change, in one transaction per call; deletions become tombstones, kept 180 days) and sink rule (replace only with a higher `seq`; tombstones delete; the sink's own retention). Each collection supplies its wire form (`Spec`).
+- **The history store** (`history.rs`) gained a `Tx` view: every operation runs on one connection, alone or many in one transaction (`HistoryStore::batch`), which an import or a backfill of thousands of messages needs. New: a clear `flags` column (SMS: unread; added to an older store with `ALTER TABLE`, which older cores ignore since they name their columns), time-ordered queries with a `(time, key)` cursor, per-group figures (count, unread, newest time), retention by time for sinks, and the `activity` table. SMS bodies are encrypted like notification text (everything but IDs, thread, time and the unread flag); call log bodies (number, name, kind, duration); activity details (bound to device and entry ID).
+- **Network health** (`health.rs`) is computed on the manager's one-second tick from iroh's home relay status and net report, the mDNS instance and the advertised address set. The relay latency needs iroh's `unstable-net-report` feature (an API gate only; the version is pinned by `Cargo.lock`).
+- **The activity record** (`activity.rs`): `record_activity(kind, device, detail)` for every module; the connection kinds follow the 30 s grace described in 10.
+- **Media** (`media.rs`): the own state is sent by a paced task (`paced`, at most every 250 ms, newest wins).
+- **Storage** (`browse.rs`): what a device offers is no longer fixed at start (`Inner.own_caps` is a lock; `refresh_own_caps` recomputes it and sends the hello again when storage comes or goes). `check_path` is the syntax check every path passes on both sides; `resolve` the built-in provider's containment after canonicalisation. A copy (`storage_fetch`) is an incoming transfer of the ordinary machinery with a `Pull` (`files.rs`): its items are read with `storage.get`. An upload (`send_files_to`) is an ordinary offer with a `target`, written through the receiver's provider (`ProviderWriter`). Desktop thumbnails use the `image` crate (PNG and JPEG, pure Rust, with decoding limits), not on Android.
+- **Screen** (`screen.rs`): sessions of both roles; a `PacketQueue` per source session with the drop-to-key-frame rule (unit-tested on plain data); one `CallThread` per session for the shell's callbacks; one data stream per session for the packets (14-byte header). The manager's tick runs the timeouts (`screen_sweep`).
+
+### Data directory additions
+
+| Path | Content |
+|---|---|
+| `features.json` | Also `sms` (`show_from_others`, `keep_days`) and `notifications.allow_remote_app_modes` |
+| `history.db` | Also collections `sms` and `calls`, the `flags` column and the `activity` table |
+| `art/<sha256>.png\|jpg` | Media pictures (own and fetched), the newest 64, not encrypted |
+| `features.json` `storage` | The shared folders (absent: the receive folder) |
+| `thumbs/` | Thumbnails of other devices' files, at most 200 MiB, not encrypted |
+| `open/` | Quick-look copies of other devices' files; emptied at start |
+
+### What each shell must implement
+
+Desktop (Tauri):
+1. Start with `media_source: true` and `model` from the system; give a `StatusProvider` that fills `wifi_name` only if the app has location access (otherwise leave it null).
+2. Add arms (or a wildcard) for the new `HubEvent` variants; struct literals of `NotificationSettingsPatch`, `NotificationSettings`, `LocalStatus` and `DeviceStatus` need the new fields (or `..Default::default()` for the patch).
+3. The views and actions of 10: conversations, send, a toast with reply for `SmsChanged.present`; the incoming-call surface on `CallsChanged.ring`; media controls; network health; the phone's notification apps; a phone's notification list without the notifications of its `get_phone_apps` (reloaded on `PhoneAppsChanged`), as Messages and Calls show them; activity; the last clipboard per device.
+4. Storage: a file browser per device (`storage_list`, thumbnails from `<data_dir>/thumbs/`, `storage_fetch`, `storage_open`, `send_files_to`), and the shared folders setting (`update_storage_settings`). Screen: start with `screen_sink: true`, feed the existing player from a `ScreenPacketSink` when adb is not available.
+
+Android:
+1. Start with `smsSource`/`callsSource` when the device has telephony and the permissions, `mediaSource = true`, `model`.
+2. At every start: `smsSetInfo(defaultSmsApp, sims)` and `callsSetInfo(dialerApp)`.
+3. SMS source: a content observer → `smsUpsert` in batches of at most 500 (the first import newest first, in the background), deletions → `smsRemoved`; answer `SmsSendRequested` with `smsSendResult` and report the sent message with `smsUpsert`; `SmsMarkReadRequested` when allowed.
+4. Calls source: telephony state → `callsSet` (the full list on every change), the call log → `callLogUpsert` / `callLogRemoved`; answer `CallActionRequested` / `DialRequested` with `callRequestResult`.
+5. Media source: sessions → `mediaSet`; answer `MediaArtRequested` with `mediaArt`; perform `MediaCommandRequested` / `MediaVolumeRequested`.
+5a. Storage: `setStorageProvider` with a provider over shared storage (keeping every access inside its roots and leaving out `Android/data` and `Android/obb`), again when roots appear or go.
+5b. Screen: start with `screenSource` when the user enabled it and `screenSink = true`; wire the engine as `android/docs/screen-engine.md` describes (a thin adapter between its types and the generated ones).
+6. Regenerate the Kotlin bindings. Checked on 2026-11-28 with core 0.6.0 and the bindgen binary the Android project builds (output to a scratch folder, not compiled): generation succeeds; every function and record of the 0.4.0 Kotlin keeps its signature, and every new record field has a default. A `when` expression over `HubEvent` without `else` needs the new branches.
+
+## Changes in 0.6.0
+
+Core 0.4.0 to 0.6.0 (2026-11-28; there was no core 0.5.0, the 0.5.0 apps ran core 0.4.0).
+
+1. **Phase 3** (above): SMS, calls, media, network health, the clipboard per device, a source's notification apps from afar, the activity record, the device model and the Wi-Fi name (part A); storage and the screen without debugging (part B).
+2. **Compatibility with 0.4.0.** New hello and status fields are optional and left out when unknown; the new capabilities are never sent to a device that does not announce them; a 0.4.0 notification source answers the new requests with an error, which becomes `failed`. Checked on this PC against the CLI built from the 0.4.0 source (see [Wire protocol](#wire-protocol)).
+3. **Breaking for the shells** (Rust): new `HubEvent` variants; new fields without a `Default` on `NotificationSettings`, `LocalStatus`, `DeviceStatus`, `SelfInfo`, `PairedDevice` and `HubConfig` (a literal needs them; `HubConfig::new` is unchanged); `NotificationSettingsPatch` gained a field (`..Default::default()` keeps literals compiling); `caps::own_capabilities` takes `&HubConfig` and whether storage is served; `Transfer` gained `origin`, `SmsThread` gained `matched`; `StartOptions` gained a hidden `timing` (a literal without `..Default::default()` needs `timing: None`); `update_file_settings` and `update_storage_settings` are on `Hub` as before. Kotlin: none beyond exhaustive `when` expressions over `HubEvent`, and `Transfer(...)` / `SmsThread(...)` constructed by hand (generated with defaults where possible; `Transfer.origin` has none).
 
 ## Changes in 0.4.0
 
@@ -333,6 +439,8 @@ A spike S1/S2 data directory (`identity.json`, `trusted.json`) is imported on fi
 
 Phase 2 adds capability messages and data streams, defined in [docs/04-protocol.md](../docs/04-protocol.md#phase-2-messages-as-built-core-030-2026-11-14). Checked on 2026-11-14 against a hub built from the phase 1 code (core 0.2.1, the CLI of the snapshot taken before phase 2, on this PC, local-network-only with a private mDNS service): token pairing in both directions, automatic connection, status exchanged both ways, capabilities (`[status]` one way, all six the other), three pings each way, no warnings.
 
+Phase 3 (0.6.0) adds capabilities and data-stream requests ([docs/04-protocol.md](../docs/04-protocol.md#phase-3-messages-as-built-core-060-2026-11-28)) and two optional fields (`hub.hello` `model`, `status.update` `wifi_name`). Checked on 2026-11-28 against the CLI built from the 0.4.0 source (exported with `git archive` from the 0.4.0 commit and built in its own target directory) on this PC, local-network-only with a private mDNS service and separate data and receive folders: code pairing (0.6.0 initiating), clipboard both ways, a notification each way live, a file each way (300 kB and 200 kB, byte-identical), ring with `ring_ended` from the 0.4.0 side, a link, a ping, and backfill both ways (each side posted a notification while the other was stopped; the restarted side received it marked as backfill). The 0.6.0 side's SMS, call and media messages were never sent to the 0.4.0 side (it does not announce them), and `list_remote_notification_apps` to it failed with "that device runs an older AxiHub version". No warnings on either side.
+
 ALPN `axihub/0`, one control stream per connection, 4-byte big-endian length plus JSON envelope `{v, id, type, re, body}`. Compatible with the S2 test app 0.1.1 and the S1/S2 desktop binaries: same envelope, `hub.hello`/`hub.ping`/`hub.pong`, `pair.request`/`pair.commit`/`pair.nonce`/`pair.confirm`/`pair.result`/`pair.reject`, same token format and derivations. Checked on 2026-11-13 against the S2 core (the `axihub-pc-peer` binary of spike S2, which is not part of the public repository): code pairing in both directions, token pairing in both directions, and pings both ways.
 
 Additions (older peers ignore them):
@@ -350,7 +458,8 @@ Behaviour differences from the spikes that a peer can notice: incoming code requ
 
 ## Not done yet
 
-- Phase 2: transfers and the last clipboard content are not kept across a restart (an interrupted file resumes only while both cores keep running); the desktop as a notification source; icons are not encrypted; SMS (phase 4) adds the `sms` collection to the same store.
+- Phase 2: transfers and the last clipboard content are not kept across a restart (an interrupted file resumes only while both cores keep running); the desktop as a notification source; icons and media pictures are not encrypted.
+- Phase 3: screen audio is carried and paced but has only been tested with synthetic bytes, not real Opus. Desktop thumbnails are made for PNG and JPEG only (no video frames, no HEIC). `send_files_to` takes files, not folders. The built-in desktop status provider does not read the Wi-Fi name. Call log entries are kept on sinks without a time limit. The activity record and the per-device clipboard of other devices are not shared between devices (each device records what it saw).
 - Linux `SecretStore` (Secret Service, KWallet) and the Android Keystore one: the shells' job, through the trait.
 - Linux battery reading compiles only on Linux and has not been built or run (no Linux toolchain here).
 - IPv6 mDNS on Android probably joins `dummy0` (spike S2); IPv4 carries discovery. The core passes IPv4 interfaces only.
@@ -366,4 +475,8 @@ Behaviour differences from the spikes that a peer can notice: incoming code requ
 - `cargo test -p axihub-core --test phase2`: three tests with real hubs in one process (local-network-only, private mDNS service). Clipboard: both ways with no echo (text, CRLF text, a re-encoded image), sensitive content (also with no content), a burst ending with the newest, `auto_send` off and the manual path, an image over a data stream, size limits on both sides, the capability switched off both ways. Notifications across three hubs: posted on A appears on B and C with its icon; a reply from B reaches A; a dismissal on C reaches A and B; B offline, A posts and updates, B restarts and backfills without presenting; search, filter, paging, history apps, a silent device; `no_history` and `off` on every hub; switching a mode purges history everywhere; a dismissal queued while A was offline is delivered after its restart; histories survive restarts; clearing; the capability switched off. Files: a file and a folder, no overwrite, cancelled midway by the receiver and by the sender, interrupted by a dropped connection and resumed (from 3 MiB in the logged run), decline and manual accept, declined when switched off, clearing finished transfers; link; ring with `ring_state_changed` and `ring_ended`; an offline device failing at once.
 - Phase 2 unit tests: capability roles and switches in both directions (`caps`); echo prevention, newest wins, the outbox (`clipboard`); seq ordering, `no_history`, `off` and pending dismissals, retention on backfill, wire limits (`notifications`); the encryption round trip and binding, listing and paging, backfill selection with tombstones, retention, clearing, a store from another secret, history apps (`history`); name sanitising, path containment, no overwrite, the writer's resume offsets, folder expansion (`files`); settings (`storage::features`).
 - 0.4.0 tests: `--test addresses` (paired devices' addresses and their event rate limit), `--test discovery` gained `nearby_list_is_stable` and checks in two existing tests (see [Changes in 0.4.0](#changes-in-040)), `--test phase2` `files_links_and_ring` gained the repeat, `transfers_cleared` and `TransferItemObserver` checks; `vendor/swarm-discovery` has a unit test of the peer grace period (`cargo test -p swarm-discovery --lib`).
+- 0.6.0 unit tests: the store's `Tx` and batches (a failing batch writes nothing), time order and the `(time, key)` cursor, per-group figures, sink retention sparing the own source, the `flags` migration of a 0.4.0 store and an older core writing to the new file, the activity table (encrypted, newest first, paging, pruning, IDs that keep increasing); synced collections (a new `seq` only for a change, tombstones, the sink applying by `seq` and advancing its position, frames); SMS (idempotent upserts, unread counts per thread, the wire form and limits, the `present` rule, send requests moving forward and timing out, search past the recent messages); calls (`ring` once per call and the activity kinds, call log dedupe and order); media (picture checks, storage by hash and trimming to the newest, pacing to at most four a second with the newest last, session cleaning); network health (relay states, what counts as a change); the duplicate rule; the Wi-Fi name in the status; capability roles with a 0.4.0 peer; Android batch coalescing of media and calls; settings and the trust store's model.
+- `cargo test -p axihub-core --test phase3`: four tests with real hubs in one process (local-network-only, private mDNS service). SMS across three hubs: an import of 3000 messages in 30 conversations on the phone (about 0.6 s here) reaching a connected sink live as a bulk change (nothing presented), a sink that connects later backfilling all 3000 (about 1.1 s), thread listing and paging, unread counts, a conversation paged by the cursor, search by text and name, SIMs, a new message presented live, the duplicate rule (and its absence when `sms` is off), sending through the phone (sent with its message ID, and refused with the phone's reason, both in the activity), marking read, a sink that was away catching up with a new message, a read change and a deletion, clearing and refilling, conversations readable while the phone is away, `unreachable` sends. Calls: ringing once, the dialler notification not presented, answered by request, a refusal with the phone's reason, a request timing out after 10 s, dialling, the activity kinds (incoming, answered, missed), the call log (deduplicated, newest first, search, cursor, removal), calls ending when the phone disconnects. Media: a picture asked for once, sent, fetched by the sink and identical; commands and volume; both directions; thirty changes paced to a few with the newest last; an empty state when the source disconnects. Gaps: the model, network health, the clipboard per device, a source's apps listed and changed from afar and refused when not allowed, activity (a shell's own entry, kinds, never content, paging, kept across a restart, clearing).
+- 0.6.0 part B unit tests: storage paths (`..`, absolute paths, drive letters, UNC, alternate data streams, device names such as `CON`, trailing dots), containment after canonicalisation with symbolic links and (on Windows) junctions pointing outside, uploads that never overwrite and leave no part file on abort, listings paged with folders first, thumbnails (bounded size, a PNG whose header claims 60000 x 60000 pixels refused); screen packet queue (dropping to the next key frame when behind, config packets kept, audio dropped while behind), the bitrate rule, input cleaning, the request's limits; settings for shared folders; call details with seconds.
+- `cargo test -p axihub-core --test phase3b`: five tests with real hubs. Storage: roots and listings with paging, a thumbnail made and then served from the cache, a copy of a folder (`origin: storage`) byte-identical, quick-look open, an upload with `send_files_to` that gets a new name instead of overwriting, `..` and absolute paths refused, the capability gone when the provider has no roots and back when it has, an unpaired device and a switched-off capability refused. Screen: accept with the first frame (64 ms here), decline, busy, no answer (shortened timeout), stop by the viewer, end by the source, connection loss with its grace, a slow viewer causing a drop, a key-frame request and the bitrate going down then up again, input in order with `t_ms`, `source_changed`. Activity `disconnected` after a shortened grace. SMS `keep_days` pruning end to end and `SmsThread.match`. A phone's messaging and dialler apps: unknown at first, reported to the sink (and to the phone's own shell) with `phone_apps_changed`, hidden while `sms` or `calls` is off for the phone and back when on, cleared on the phone, kept while it is away, gone after unpairing.
 - `cargo test -p axihub-core --test two_hubs`: two hubs in one process, local-network-only: code pairing (A initiates) with `expires_at`, `list_pairing_sessions` and `get_pairing_open`, automatic connection with one session per side, hello and capabilities, own status in `SelfInfo`, nearby `paired`/`platform`, status and its 30 s window, ping, capability switches, unpair with `pair.revoke`, token pairing (B initiates, single use), restart and automatic reconnect, rename, unpair the other way, refusal while pairing is closed, decline, cancel from each side. Set `AXIHUB_TEST_LOG=1` and add `-- --nocapture` to print both hubs' logs.

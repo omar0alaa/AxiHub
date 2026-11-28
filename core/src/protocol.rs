@@ -3,7 +3,8 @@
 //!
 //! Wire-compatible with spikes S1 and S2: same envelope, same `hub.*` and `pair.*` messages and
 //! the same pairing derivations. New in this core: `pair.revoke`, `status.update`, close code 3
-//! and a non-empty capability list in `hub.hello`. Peers ignore what they do not know.
+//! and a non-empty capability list in `hub.hello`; in 0.6.0 the optional `model` (hello) and
+//! `wifi_name` (status) fields. Peers ignore what they do not know.
 
 use std::time::Duration;
 
@@ -60,6 +61,48 @@ pub mod msg {
     /// Frames of a `history.fetch` answer.
     pub const HISTORY_ITEMS: &str = "history.items";
     pub const HISTORY_END: &str = "history.end";
+
+    // ---- phase 3 (core 0.6.0), control stream ----
+    /// Source to sinks: its notification app list or modes changed.
+    pub const NOTIF_APPS_CHANGED: &str = "notifications.apps_changed";
+    pub const SMS_CHANGED: &str = "sms.changed";
+    pub const SMS_INFO: &str = "sms.info";
+    pub const SMS_SEND: &str = "sms.send";
+    pub const SMS_SEND_STATE: &str = "sms.send_state";
+    pub const SMS_MARK_READ: &str = "sms.mark_read";
+    pub const CALLS_STATE: &str = "calls.state";
+    pub const CALLS_INFO: &str = "calls.info";
+    pub const CALLS_LOG: &str = "calls.log";
+    pub const CALLS_ACTION: &str = "calls.action";
+    pub const CALLS_DIAL: &str = "calls.dial";
+    pub const CALLS_RESULT: &str = "calls.result";
+    pub const MEDIA_STATE: &str = "media.state";
+    pub const MEDIA_COMMAND: &str = "media.command";
+    pub const MEDIA_VOLUME: &str = "media.volume";
+
+    // ---- phase 3, data streams ----
+    /// A source's notification apps, asked for by a sink.
+    pub const NOTIF_APPS: &str = "notifications.apps";
+    /// A sink asks a source to change an app's mode.
+    pub const NOTIF_SET_MODE: &str = "notifications.set_mode";
+    pub const MEDIA_ART: &str = "media.art";
+    pub const STORAGE_ROOTS: &str = "storage.roots";
+    pub const STORAGE_LIST: &str = "storage.list";
+    pub const STORAGE_THUMB: &str = "storage.thumb";
+    pub const STORAGE_GET: &str = "storage.get";
+    pub const STORAGE_EXPAND: &str = "storage.expand";
+    /// Frames of a `storage.expand` answer.
+    pub const STORAGE_ITEMS: &str = "storage.items";
+    pub const STORAGE_END: &str = "storage.end";
+    /// The viewer opens one per screen session; the source writes the packets on it.
+    pub const SCREEN_STREAM: &str = "screen.stream";
+
+    // ---- phase 3 part B, control stream ----
+    pub const SCREEN_START: &str = "screen.start";
+    pub const SCREEN_STATE: &str = "screen.state";
+    pub const SCREEN_STOP: &str = "screen.stop";
+    pub const SCREEN_INPUT: &str = "screen.input";
+    pub const SCREEN_KEYFRAME: &str = "screen.keyframe";
 }
 
 /// QUIC application close codes.
@@ -220,6 +263,9 @@ pub struct HelloBody {
     pub app_version: String,
     #[serde(default)]
     pub capabilities: Vec<WireCapability>,
+    /// The device's model (0.6.0); left out when unknown. Older cores ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// A capability as it travels in `hub.hello`: the version field is `v` on the wire.
@@ -264,7 +310,13 @@ pub struct StatusBody {
     pub network: Option<String>,
     #[serde(default)]
     pub updated_at: u64,
+    /// 0.6.0; left out when unknown. Older cores ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wifi_name: Option<String>,
 }
+
+/// The longest Wi-Fi name accepted (an SSID is at most 32 bytes; some platforms quote it).
+pub const MAX_WIFI_NAME: usize = 64;
 
 impl From<&DeviceStatus> for StatusBody {
     fn from(s: &DeviceStatus) -> Self {
@@ -273,6 +325,7 @@ impl From<&DeviceStatus> for StatusBody {
             charging: s.charging,
             network: s.network.map(|n| n.as_str().to_string()),
             updated_at: s.updated_at,
+            wifi_name: s.wifi_name.clone(),
         }
     }
 }
@@ -286,6 +339,11 @@ impl StatusBody {
             charging: self.charging,
             network: self.network.as_deref().and_then(NetworkKind::parse),
             updated_at,
+            wifi_name: self
+                .wifi_name
+                .as_deref()
+                .filter(|w| !w.is_empty() && w.len() <= MAX_WIFI_NAME && !w.chars().any(char::is_control))
+                .map(str::to_string),
         }
     }
 }
@@ -308,16 +366,35 @@ mod tests {
         let c = h.capabilities[0].to_capability();
         assert_eq!(c.version, 1);
         assert_eq!(c.roles, vec![CapabilityRole::Source]);
+        assert_eq!(h.model, None);
+        // The 0.6.0 model field; left out of the JSON when unknown, so 0.4.0 sees what it saw.
+        let h: HelloBody = serde_json::from_value(serde_json::json!({"name": "x", "model": "Pixel phone"})).unwrap();
+        assert_eq!(h.model.as_deref(), Some("Pixel phone"));
+        let v = serde_json::to_value(HelloBody { model: None, ..h }).unwrap();
+        assert!(v.get("model").is_none());
     }
 
     #[test]
     fn status_body_roundtrip() {
-        let s = DeviceStatus { battery_percent: Some(80), charging: Some(false), network: Some(NetworkKind::Wifi), updated_at: 10 };
+        let s = DeviceStatus {
+            battery_percent: Some(80),
+            charging: Some(false),
+            network: Some(NetworkKind::Wifi),
+            updated_at: 10,
+            wifi_name: Some("Home network".into()),
+        };
         let b = StatusBody::from(&s);
         assert_eq!(serde_json::to_value(&b).unwrap()["network"], "wifi");
         assert_eq!(b.to_status(20), s);
         // A peer clock ahead of ours is clamped.
-        let ahead = StatusBody { updated_at: 99, ..b };
+        let ahead = StatusBody { updated_at: 99, ..b.clone() };
         assert_eq!(ahead.to_status(20).updated_at, 20);
+        // An older core's update (no wifi_name) and a bad name read as unknown.
+        let old: StatusBody = serde_json::from_value(serde_json::json!({"battery_percent": 5, "network": "wifi", "updated_at": 1})).unwrap();
+        assert_eq!(old.to_status(20).wifi_name, None);
+        let bad = StatusBody { wifi_name: Some("x".repeat(MAX_WIFI_NAME + 1)), ..b.clone() };
+        assert_eq!(bad.to_status(20).wifi_name, None);
+        let none = StatusBody { wifi_name: None, ..b };
+        assert!(serde_json::to_value(&none).unwrap().get("wifi_name").is_none(), "left out when unknown");
     }
 }

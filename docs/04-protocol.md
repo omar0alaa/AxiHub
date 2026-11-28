@@ -129,11 +129,11 @@ Roles: **source** provides the thing, **sink** consumes it. Phase refers to [06 
 | `files` | Offers files | Accepts and stores them | 2 |
 | `link` | Sends a URL or text snippet | Opens or shows it | 2 |
 | `ring` | n/a | Rings loudly so it can be found | 2 |
-| `screen` | Lets its screen be viewed and controlled | Views and controls | 3 |
-| `media` | Reports playback, accepts play/pause/seek/volume | Shows controls | 3 |
-| `storage` | Exposes its file system for browsing | Browses it | 3 |
-| `sms` | Lists conversations, sends messages | Shows and composes | 4 |
-| `telephony` | Has the phone line, reports call state | Answers, hangs up, dials, carries audio | 4 |
+| `screen` | Lets its screen be viewed and controlled | Views and controls | 3 (built in core 0.6.0 without adb; the adb engine is the desktop shell's) |
+| `media` | Reports playback, accepts play/pause/seek/volume | Shows controls | 3 (built in core 0.6.0) |
+| `storage` | Exposes its file system for browsing | Browses it | 3 (built in core 0.6.0) |
+| `sms` | Lists conversations, sends messages | Shows and composes | 4 (built in core 0.6.0) |
+| `calls` | Has the phone line, reports call state | Answers, hangs up, dials (audio travels outside the protocol) | 4 (built in core 0.6.0; sketched below as `telephony`) |
 | `input` | Sends keyboard and pointer events | Applies them | 5 |
 | `command` | n/a | Runs predefined actions: lock, sleep, custom | 5 |
 | `display` | Sends a video stream to extend its desktop | Acts as an extra monitor | 6 |
@@ -233,9 +233,183 @@ Sink → source:
 - `link.send`: at most 64 KiB of text.
 - `ring.start` and `ring.stop` go from the requester (source role) to the device that rings (sink role); `ring.ended` goes back when the ringing device was silenced locally.
 
+## Phase 3 messages (as built, core 0.6.0, 2026-11-28)
+
+The capabilities `sms`, `calls` and `media` are version 1; `notifications` is announced as version 2 (it gained the requests below). The same rules as in phase 2: a device sends a capability's messages only to a device whose last hello offers the counterpart role, and drops messages of a capability the sender did not announce or that the user switched off for that device. A 0.4.0 core announces none of the new capabilities, so it never receives their messages; it ignores the new optional fields. Unknown fields are ignored. `storage` and `screen` are version 1 too.
+
+### Hello and status additions
+
+```json
+{ "type": "hub.hello", "body": { "name": "Pixel phone", "...": "...", "model": "Pixel 9" } }
+{ "type": "status.update", "body": { "battery_percent": 80, "charging": false, "network": "wifi", "updated_at": 1794608108000, "wifi_name": "Home network" } }
+```
+
+- `model` (string) and `wifi_name` (string, at most 64 bytes) are left out when unknown. A receiver keeps the stored model when a hello has none.
+
+### Data stream requests added
+
+| Request | Body | Answer (`stream.ok` body, then) | Who asks whom |
+|---|---|---|---|
+| `history.fetch` | `{collection: "sms" \| "calls", epoch, since}` | `{epoch, head, reset}`, then `history.items` / `history.end` frames as for notifications | sink → source |
+| `notifications.apps` | `{}` | `{apps: [{app_id, app_name, mode, last_seen}]}`, nothing after | notifications sink → source |
+| `notifications.set_mode` | `{app_id, mode}` | `{}`, nothing after; `stream.error` when the source does not allow it (`allow_remote_app_modes`) | notifications sink → source |
+| `media.art` | `{hash}` | `{size}`, the picture's bytes (PNG or JPEG) | media sink → source |
+
+A 0.4.0 source answers the two `notifications.*` requests with `stream.error {"message": "unsupported request ..."}`.
+
+### Notifications
+
+```json
+{ "type": "notifications.apps_changed", "body": {} }
+```
+
+- Source → sink, when an app is seen for the first time (or with a new name) or a mode changes. The sink tells its shell, which asks `notifications.apps` again.
+
+### SMS and the call log: synced collections
+
+`sms` and `calls` reuse the history exchange of notifications under their own collections (`"sms"`, `"calls"`), each with its own sequence numbers and epoch on the source.
+
+```json
+{ "type": "sms.changed",
+  "body": { "items": [
+    { "id": "4711", "seq": 3042, "thread": "12", "address": "+15550100", "contact_name": "Sara",
+      "direction": "incoming", "body": "Are you coming?", "attachments": 0, "kind": "sms",
+      "time": 1794608108000, "read": false, "status": "received", "sim": 0 },
+    { "id": "4690", "seq": 3043, "removed": true } ] } }
+
+{ "type": "calls.log",
+  "body": { "items": [ { "id": "981", "seq": 77, "number": "+15550100", "contact_name": "Sara",
+                         "kind": "missed", "time": 1794608000000, "duration_s": 0, "sim": null } ] } }
+```
+
+- Source → sink. Each item carries the source's `seq`, which increases with every change; a sink replaces its copy only with a higher `seq`. `{id, seq, removed: true}` is a deleted item (a tombstone): delete any copy. The same items, tombstones included, form the `history.items` frames of a backfill. A frame (live or backfill) holds at most 200 items or about 256 KiB.
+- The source gives an item a new `seq` only when something in it changed.
+- **Backfill** as for notifications: `history.fetch {collection, epoch, since}`; the answer has no `policy`. The source serves everything after `since` (no retention on the source); tombstones are kept there for 180 days.
+
+### SMS
+
+Source → sink:
+
+```json
+{ "type": "sms.info", "body": { "default_app_id": "com.google.android.apps.messaging",
+                                "sims": [ { "slot": 0, "label": "Work" }, { "slot": 1, "label": "Home" } ] } }
+{ "type": "sms.send_state", "body": { "request_id": "<24 hex>", "state": "sending", "error": null, "message_id": null } }
+```
+
+Sink → source:
+
+```json
+{ "type": "sms.send", "body": { "request_id": "<24 hex>", "address": "+15550100", "body": "On my way", "sim": 1 } }
+{ "type": "sms.mark_read", "body": { "thread": "12" } }
+```
+
+- `sms.info` goes to each sink after connecting and whenever it changes; the sink uses `default_app_id` for the duplicate rule ([10](10-phase3-contract.md)).
+- The source answers `sms.send` at once with `sms.send_state {state: "sending"}` (or `failed` for a bad address or text), then with `sent` (and `message_id`) or `failed` (and `error`) once its shell reports the result. Request IDs are chosen by the sink (1 to 64 characters).
+
+### Calls
+
+Source → sink:
+
+```json
+{ "type": "calls.state",
+  "body": { "calls": [ { "id": "c1", "state": "ringing", "direction": "incoming", "number": "+15550100",
+                         "contact_name": "Sara", "started_at": 1794608108000, "connected_at": null,
+                         "sim": null, "muted": false } ] } }
+{ "type": "calls.info", "body": { "dialer_app_id": "com.google.android.dialer" } }
+{ "type": "calls.result", "body": { "request_id": "<24 hex>", "ok": false, "error": "not supported here" } }
+```
+
+Sink → source:
+
+```json
+{ "type": "calls.action", "body": { "request_id": "<24 hex>", "call_id": "c1", "action": "answer" } }
+{ "type": "calls.dial",   "body": { "request_id": "<24 hex>", "number": "+15550199", "sim": 1 } }
+```
+
+- `calls.state` is the full list of calls in progress (at most 8), sent on every change and to a sink right after it connects when a call is in progress. A sink drops the list when the connection ends.
+- `action` is `answer`, `decline`, `hang_up`, `silence`, `mute` or `unmute`. Every `calls.action` and `calls.dial` gets one `calls.result`; the sink gives up after 10 s.
+
+### Media
+
+Source → sink:
+
+```json
+{ "type": "media.state",
+  "body": { "sessions": [ { "id": "player1", "app_id": "com.music", "app_name": "Music", "title": "A song",
+                            "artist": "An artist", "album": "An album", "duration_ms": 200000,
+                            "position_ms": 1000, "position_at": 1794608108000, "rate": 1.0, "state": "playing",
+                            "art": "<sha256 hex>", "actions": ["pause", "next", "seek"] } ],
+            "volume": { "level": 7, "max": 15, "muted": false }, "updated_at": 1794608108000 } }
+```
+
+Sink → source:
+
+```json
+{ "type": "media.command", "body": { "session_id": "player1", "action": "seek", "position_ms": 30000 } }
+{ "type": "media.volume",  "body": { "level": 3 } }
+```
+
+- `media.state` is the full state, sent at most four times a second, and to a sink right after it connects. `art` is the SHA-256 of the picture, which the sink fetches with `media.art {hash}` and checks.
+- `media.command` and `media.volume` get no answer: the next `media.state` shows the effect.
+
+### Storage
+
+All on data streams the browsing device opens (requests accepted only when the serving device shares storage with it):
+
+| Request | Body | Answer (`stream.ok` body, then) |
+|---|---|---|
+| `storage.roots` | `{}` | `{roots: [StorageRoot]}`, nothing after |
+| `storage.list` | `{root, path, cursor, limit, sort, descending}` | `{listing: StorageListing}`, nothing after |
+| `storage.thumb` | `{root, path, max_px}` | `{size, entry_size, modified}` and `size` bytes of a JPEG or PNG; `{size: 0}` when there is none |
+| `storage.get` | `{root, path, offset}` | `{size}` (the whole file's) and the bytes from `offset` |
+| `storage.expand` | `{root, paths: [...]}` | `{count}`, then framed `storage.items {items: [{path, name, size, mime}]}` (at most 500 each) and `storage.end {}` |
+
+```json
+{ "type": "files.offer",
+  "body": { "transfer": "<id>", "items": [ { "name": "notes.txt", "size": 21, "mime": "text/plain" } ],
+            "target": { "root": "internal", "dir": "Documents" } } }
+```
+
+- `root` is a root ID (1 to 64 of `A-Z a-z 0-9 _ - .`); `path` is relative, `/`-separated, plain names only (see [10](10-phase3-contract.md#storage) for what is refused). The serving device checks both before anything else and answers `stream.error` otherwise.
+- A copy (`storage_fetch`) pulls each file with `storage.get` on its own stream, one after the other, resuming from the bytes held; it sends no `files.*` message.
+- `files.offer` with `target` (`send_files_to`) asks the receiver to store the items in that folder of its storage; it declines (`files.decline` with the reason) when it cannot. A receiver older than 0.6.0 never gets one (it does not announce `storage`).
+
+### Screen
+
+Control stream:
+
+```json
+{ "type": "screen.start",    "body": { "session_id": "<id>", "request": { "max_size": 1600, "max_fps": 30, "bitrate": 6000000, "audio": false, "control": true } } }
+{ "type": "screen.state",    "body": { "session_id": "<id>", "state": "live", "width": 1080, "height": 2400, "rotation": 0,
+                                       "audio": false, "control": "touch", "error": null } }
+{ "type": "screen.stop",     "body": { "session_id": "<id>", "reason": "stopped by the viewer" } }
+{ "type": "screen.input",    "body": { "session_id": "<id>", "events": [ { "type": "touch", "action": "down", "pointer": 0, "x": 0.5, "y": 0.4, "t_ms": 1234 } ] } }
+{ "type": "screen.keyframe", "body": { "session_id": "<id>" } }
+```
+
+- Viewer → source: `screen.start`, `screen.input`, `screen.keyframe`. Source → viewer: `screen.state` (`awaiting_consent`, then `live` with the picture's size, rotation, sound and control, again on every change, or `ended` with `error`). Either way: `screen.stop`. Session IDs are chosen by the viewer (1 to 64 of `A-Z a-z 0-9 _ -`).
+- `events` use the `ScreenInput` shapes of [10](10-phase3-contract.md#screen-without-debugging), tagged by `type`; `t_ms` is left out when unknown.
+
+Data stream, opened by the viewer once the source is `live` (and again after a reconnection):
+
+| Request | Body | Answer |
+|---|---|---|
+| `screen.stream` | `{session_id}` | `stream.ok {}`, then packets until the session ends |
+
+Each packet: a 14-byte header, then the data.
+
+| Bytes | Field |
+|---|---|
+| 0 | kind: 0 video, 1 audio |
+| 1 | flags: 1 `config` (SPS and PPS), 2 key frame |
+| 2..10 | `pts_us`, signed, big-endian |
+| 10..14 | data length, big-endian (1 byte to 8 MiB) |
+
+Video is H.264 Annex B, sound Opus packets (48 kHz stereo). The source drops video up to the next key frame when the stream falls behind (see 10); it never drops `config` packets.
+
 ## Message sketches
 
-Enough to show the shape of each early capability. Full definitions are written when each is built. The clipboard, notifications and files sketches below are superseded by the phase 2 messages above.
+Enough to show the shape of each early capability. Full definitions are written when each is built. The clipboard, notifications and files sketches below are superseded by the phase 2 messages above, and the telephony sketch by the phase 3 `calls` messages.
 
 ### Clipboard
 

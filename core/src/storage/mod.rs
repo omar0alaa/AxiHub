@@ -5,9 +5,12 @@
 //! | `secret_key.dpapi` / `secret_key.hex` | The secret key, through a `SecretStore` |
 //! | `settings.json` | `Settings` plus the last UDP port |
 //! | `paired.json` | The trust list: paired devices, their last hello, disabled capabilities |
-//! | `features.json` | Phase 2 settings: clipboard, notifications, files |
-//! | `history.db` | Notification history (SQLite, bodies encrypted; see `history`) |
+//! | `features.json` | Phase 2 and 3 settings: clipboard, notifications, files, SMS, shared folders |
+//! | `history.db` | Notification, SMS and call history and the activity record (SQLite, bodies encrypted; see `history`) |
 //! | `icons/` | Notification icons by content hash |
+//! | `art/` | Media pictures by content hash (the newest 64) |
+//! | `thumbs/` | Thumbnails of other devices' files (at most 200 MiB) |
+//! | `open/` | Quick-look copies of other devices' files; emptied at start |
 //! | `clipboard/` | The last few clipboard images and long texts, by content hash |
 //! | `logs/` | Files written by `export_logs` |
 //!

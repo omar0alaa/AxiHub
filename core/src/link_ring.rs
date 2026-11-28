@@ -54,6 +54,7 @@ impl Inner {
         let s = self.session_for(device_id, LINK, CapabilityRole::Source)?;
         s.send(msg::LINK_SEND, json!({ "text": text })).await.map_err(|e| CoreError::Unreachable(format!("{e:#}")))?;
         self.ev.info(format!("[link] sent {} bytes to {}", text.len(), short(&s.peer)));
+        self.record_activity("link_sent", Some(&s.peer), &[("size", text.len().to_string())]);
         Ok(())
     }
 
@@ -63,6 +64,9 @@ impl Inner {
         let ty = if start { msg::RING_START } else { msg::RING_STOP };
         s.send(ty, json!({})).await.map_err(|e| CoreError::Unreachable(format!("{e:#}")))?;
         self.ev.info(format!("[ring] {} {}", if start { "ringing" } else { "stopped ringing" }, short(&s.peer)));
+        if start {
+            self.record_activity("ring_sent", Some(&s.peer), &[]);
+        }
         {
             let mut r = self.rings.lock().unwrap();
             if start {
@@ -118,6 +122,7 @@ impl Inner {
                     return;
                 }
                 self.ev.info(format!("[link] received {} bytes from {tag}", text.len()));
+                self.record_activity("link_received", Some(&s.peer), &[("size", text.len().to_string())]);
                 self.ev.emit(HubEvent::LinkReceived(LinkReceived { from, text }));
             }
             msg::RING_START | msg::RING_STOP => {
@@ -127,6 +132,7 @@ impl Inner {
                 if m.ty == msg::RING_START {
                     self.rings.lock().unwrap().asked_by.insert(s.peer);
                     self.ev.info(format!("[ring] {tag} asks this device to ring"));
+                    self.record_activity("ring_received", Some(&s.peer), &[]);
                     self.ev.emit(HubEvent::RingRequested(DeviceRef { from }));
                 } else {
                     self.rings.lock().unwrap().asked_by.remove(&s.peer);

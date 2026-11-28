@@ -1,4 +1,4 @@
-//! `features.json`: the phase 2 settings (clipboard, notifications, files).
+//! `features.json`: the phase 2 and 3 settings (clipboard, notifications, files, SMS).
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{
     ClipboardSettings, ClipboardSettingsPatch, FileSettings, FileSettingsPatch, NotificationSettings,
-    NotificationSettingsPatch,
+    NotificationSettingsPatch, SharedFolder, SmsSettings, SmsSettingsPatch, StorageSettings, StorageSettingsPatch,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -18,6 +18,32 @@ struct FeaturesFile {
     notifications: NotificationsFile,
     #[serde(default)]
     files: FilesFile,
+    #[serde(default)]
+    sms: SmsFile,
+    #[serde(default)]
+    storage: StorageFile,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct StorageFile {
+    /// `None`: the default (the receive folder).
+    #[serde(default)]
+    shared_folders: Option<Vec<SharedFolder>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SmsFile {
+    #[serde(default = "yes")]
+    show_from_others: bool,
+    #[serde(default)]
+    keep_days: u32,
+}
+
+impl Default for SmsFile {
+    fn default() -> Self {
+        let d = SmsSettings::default();
+        SmsFile { show_from_others: d.show_from_others, keep_days: d.keep_days }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,12 +71,19 @@ struct NotificationsFile {
     history_days: u32,
     #[serde(default)]
     silent_devices: Vec<String>,
+    #[serde(default = "yes")]
+    allow_remote_app_modes: bool,
 }
 
 impl Default for NotificationsFile {
     fn default() -> Self {
         let d = NotificationSettings::default();
-        NotificationsFile { show_from_others: d.show_from_others, history_days: d.history_days, silent_devices: vec![] }
+        NotificationsFile {
+            show_from_others: d.show_from_others,
+            history_days: d.history_days,
+            silent_devices: vec![],
+            allow_remote_app_modes: d.allow_remote_app_modes,
+        }
     }
 }
 
@@ -82,6 +115,10 @@ fn default_days() -> u32 {
 }
 
 pub const MAX_HISTORY_DAYS: u32 = 3650;
+/// `SmsSettings.keep_days` above this is refused (0 means keep everything).
+pub const MAX_SMS_KEEP_DAYS: u32 = 36500;
+/// At most this many folders are shared by the built-in storage provider.
+pub const MAX_SHARED_FOLDERS: usize = 32;
 /// Images and long text above this are never sent, whatever the setting says.
 pub const MAX_CLIPBOARD_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -129,6 +166,7 @@ impl FeatureStore {
             show_from_others: n.show_from_others,
             history_days: n.history_days.clamp(1, MAX_HISTORY_DAYS),
             silent_devices: n.silent_devices.clone(),
+            allow_remote_app_modes: n.allow_remote_app_modes,
         }
     }
 
@@ -156,8 +194,32 @@ impl FeatureStore {
         if let Some(v) = p.history_days {
             n.history_days = v;
         }
+        if let Some(v) = p.allow_remote_app_modes {
+            n.allow_remote_app_modes = v;
+        }
         self.save().map_err(|e| format!("{e:#}"))?;
         Ok(self.notifications())
+    }
+
+    pub fn sms(&self) -> SmsSettings {
+        let s = &self.file.sms;
+        SmsSettings { show_from_others: s.show_from_others, keep_days: s.keep_days.min(MAX_SMS_KEEP_DAYS) }
+    }
+
+    pub fn update_sms(&mut self, p: &SmsSettingsPatch) -> Result<SmsSettings, String> {
+        if let Some(d) = p.keep_days
+            && d > MAX_SMS_KEEP_DAYS
+        {
+            return Err(format!("keep_days must be between 0 (keep everything) and {MAX_SMS_KEEP_DAYS}"));
+        }
+        if let Some(v) = p.show_from_others {
+            self.file.sms.show_from_others = v;
+        }
+        if let Some(v) = p.keep_days {
+            self.file.sms.keep_days = v;
+        }
+        self.save().map_err(|e| format!("{e:#}"))?;
+        Ok(self.sms())
     }
 
     pub fn files(&self) -> FileSettings {
@@ -188,6 +250,44 @@ impl FeatureStore {
         }
         self.save().map_err(|e| format!("{e:#}"))?;
         Ok(self.files())
+    }
+
+    /// The shared folders: the stored list, or by default the receive folder (writable).
+    pub fn storage(&self) -> StorageSettings {
+        let shared_folders = match &self.file.storage.shared_folders {
+            Some(list) => list.clone(),
+            None => vec![SharedFolder {
+                id: "received".into(),
+                name: "Received files".into(),
+                path: self.files().receive_dir,
+                writable: true,
+            }],
+        };
+        StorageSettings { shared_folders }
+    }
+
+    pub fn update_storage(&mut self, p: &StorageSettingsPatch) -> Result<StorageSettings, String> {
+        if let Some(list) = &p.shared_folders {
+            if list.len() > MAX_SHARED_FOLDERS {
+                return Err(format!("at most {MAX_SHARED_FOLDERS} shared folders"));
+            }
+            let mut ids = std::collections::HashSet::new();
+            for f in list {
+                let id_ok = !f.id.is_empty() && f.id.len() <= 64 && f.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+                if !id_ok || !ids.insert(f.id.clone()) {
+                    return Err(format!("bad or repeated folder id '{}' (1 to 64 of A-Z, a-z, 0-9, - and _)", f.id));
+                }
+                if f.name.trim().is_empty() || f.name.len() > 200 {
+                    return Err("a folder name must be 1 to 200 bytes".into());
+                }
+                if !Path::new(&f.path).is_absolute() {
+                    return Err(format!("'{}' is not an absolute path", f.path));
+                }
+            }
+            self.file.storage.shared_folders = Some(list.clone());
+        }
+        self.save().map_err(|e| format!("{e:#}"))?;
+        Ok(self.storage())
     }
 
     fn save(&self) -> Result<()> {
@@ -246,6 +346,20 @@ mod tests {
         assert!(!s2.clipboard().auto_apply);
         assert_eq!(s2.files(), FileSettings { receive_dir: abs, auto_accept: false, open_links: true });
         assert_eq!(s2.notifications().silent_devices, vec![dev]);
+        assert!(s2.notifications().allow_remote_app_modes, "default true");
+        let mut s3 = s2;
+        assert_eq!(s3.sms(), SmsSettings::default());
+        assert!(s3.update_sms(&SmsSettingsPatch { keep_days: Some(MAX_SMS_KEEP_DAYS + 1), ..Default::default() }).is_err());
+        s3.update_sms(&SmsSettingsPatch { keep_days: Some(90), show_from_others: Some(false) }).unwrap();
+        s3.update_notifications(&NotificationSettingsPatch { allow_remote_app_modes: Some(false), ..Default::default() }).unwrap();
+        let s4 = FeatureStore::load(&dir, dir.join("rx")).unwrap();
+        assert_eq!(s4.sms(), SmsSettings { show_from_others: false, keep_days: 90 });
+        assert!(!s4.notifications().allow_remote_app_modes);
+        // A features.json written by an older core (no sms section, no new field) reads with defaults.
+        std::fs::write(dir.join("features.json"), r#"{"notifications":{"show_from_others":true,"history_days":5}}"#).unwrap();
+        let old = FeatureStore::load(&dir, dir.join("rx")).unwrap();
+        assert!(old.notifications().allow_remote_app_modes);
+        assert_eq!(old.sms(), SmsSettings::default());
         assert_eq!(default_receive_dir(&dir, &dir.join("shell").display().to_string()), dir.join("shell"));
         assert_ne!(default_receive_dir(&dir, "relative"), PathBuf::from("relative"));
         let _ = std::fs::remove_dir_all(dir);

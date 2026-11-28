@@ -18,6 +18,8 @@ use tokio::{
 };
 
 use crate::{
+    activity::ActivityState,
+    calls::CallsState,
     caps,
     clipboard::ClipState,
     conn::PeerState,
@@ -26,9 +28,12 @@ use crate::{
     events::{Events, install_tracing},
     files::{FilesState, TransferItemObserver, TransferSource, TransferWriter},
     history::HistoryStore,
+    media::MediaHub,
     net::{self, Net},
     notifications::{self, NotifState},
     pairing::PairingState,
+    sms::SmsState,
+    synced::SyncedState,
     status::{self, StatusProvider, StatusState},
     storage::{
         features::{FeatureStore, default_receive_dir},
@@ -56,6 +61,10 @@ pub struct StartOptions {
     /// Timing of the discovery self-check. Default: `SelfCheck::default()` (check every 10 s,
     /// rebuild after 45 s without sending). Tests shorten it.
     pub self_check: Option<SelfCheck>,
+    /// Test hook: shorter waits (the activity's disconnect grace, the screen's consent and
+    /// connection-loss timeouts). `None`: the real ones.
+    #[doc(hidden)]
+    pub timing: Option<Timing>,
 }
 
 /// A running hub. Cheap to clone; all clones control the same hub.
@@ -95,7 +104,9 @@ pub(crate) struct Inner {
     /// The runtime the hub was started on: commands called from other threads spawn here.
     pub rt: tokio::runtime::Handle,
     /// What this device offers in its hello (`caps::own_capabilities`).
-    pub own_caps: Vec<Capability>,
+    pub own_caps: RwLock<Vec<Capability>>,
+    /// The start-up configuration (what `own_capabilities` is computed from).
+    pub config: HubConfig,
     pub notification_source: bool,
     /// Phase 2 settings (`features.json`).
     pub features: Mutex<FeatureStore>,
@@ -105,6 +116,20 @@ pub(crate) struct Inner {
     /// Signalled when a session becomes ready, for transfers waiting to resume.
     pub files_wake: Notify,
     pub rings: crate::link_ring::Rings,
+    /// `<data_dir>/history.db`: notifications, SMS, the call log and the activity record.
+    pub history: Arc<HistoryStore>,
+    /// `HubConfig.model`, sent in the hello; `None` when empty.
+    pub model: Option<String>,
+    pub synced: SyncedState,
+    pub sms: SmsState,
+    pub calls: CallsState,
+    pub media: MediaHub,
+    pub activity: ActivityState,
+    /// The network health last reported (`network_health_changed` only on a change).
+    pub health: Mutex<Option<NetworkHealth>>,
+    pub browse: crate::browse::BrowseState,
+    pub screen: crate::screen::ScreenHub,
+    pub timing: Timing,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     restart_lock: tokio::sync::Mutex<()>,
 }
@@ -146,7 +171,10 @@ impl Hub {
         if wiped {
             ev.warn("the notification history was written under another device key and cannot be read; it was emptied");
         }
-        let (notif, notif_out) = NotifState::new(history, data_dir.join("icons"));
+        let history = Arc::new(history);
+        let (notif, notif_out) = NotifState::new(history.clone(), data_dir.join("icons"));
+        let (media, media_rx) = MediaHub::new(data_dir.join("art"));
+        let data_dir_for_browse = data_dir.clone();
         let clip = ClipState::new(&data_dir);
         let app_version =
             if config.app_version.trim().is_empty() { env!("CARGO_PKG_VERSION").to_string() } else { config.app_version.clone() };
@@ -176,7 +204,8 @@ impl Hub {
             tasks: Mutex::new(vec![]),
             restart_lock: tokio::sync::Mutex::new(()),
             rt: tokio::runtime::Handle::current(),
-            own_caps: caps::own_capabilities(config.notification_source),
+            own_caps: RwLock::new(caps::own_capabilities(&config, false)),
+            config: config.clone(),
             notification_source: config.notification_source,
             features: Mutex::new(features),
             clip,
@@ -184,8 +213,21 @@ impl Hub {
             files: FilesState::new(),
             files_wake: Notify::new(),
             rings: Default::default(),
+            history,
+            model: Some(config.model.trim().chars().take(128).collect::<String>()).filter(|m| !m.is_empty()),
+            synced: Default::default(),
+            sms: Default::default(),
+            calls: Default::default(),
+            media,
+            activity: Default::default(),
+            health: Mutex::new(None),
+            browse: crate::browse::BrowseState::new(&data_dir_for_browse),
+            screen: Default::default(),
+            timing: options.timing.unwrap_or_default(),
         });
 
+        // Storage is offered only while a provider serves something.
+        inner.refresh_own_caps();
         inner.start_network().await?;
         let me = inner.self_info();
         inner.ev.info(format!(
@@ -202,7 +244,8 @@ impl Hub {
         let notif_sender = tokio::spawn(notifications::run_sender(Arc::downgrade(&inner), notif_out));
         let pruner = tokio::spawn(inner.clone().run_history_pruner());
         let sweeper = tokio::spawn(inner.clone().run_transfer_sweeper());
-        inner.tasks.lock().unwrap().extend([manager, status, notif_sender, pruner, sweeper]);
+        let media_sender = tokio::spawn(crate::media::run_media_sender(Arc::downgrade(&inner), media_rx));
+        inner.tasks.lock().unwrap().extend([manager, status, notif_sender, pruner, sweeper, media_sender]);
         inner.trigger_all_dials(true);
         Ok(Hub { inner })
     }
@@ -609,6 +652,367 @@ impl Hub {
         self.inner.ring_ended(device_id).await
     }
 
+    // ---------------------------------------------------------------- phase 3: gaps
+
+    /// The relay, local discovery and the addresses discovery announces.
+    pub fn get_network_health(&self) -> NetworkHealth {
+        self.inner.network_health()
+    }
+
+    /// The most recent clipboard content exchanged with one device, either way (this run only).
+    pub fn get_last_clipboard_for(&self, device_id: &str) -> Result<Option<ClipboardRecord>> {
+        self.inner.get_last_clipboard_for(device_id)
+    }
+
+    /// Asks a notification source for its apps and their modes. `Unreachable` when it is not
+    /// connected, `Failed` when it runs an older core.
+    pub async fn list_remote_notification_apps(&self, source: &str) -> Result<Vec<NotificationApp>> {
+        self.inner.ensure_running()?;
+        self.inner.list_remote_notification_apps(source).await
+    }
+
+    /// Asks a notification source to set an app's mode, as if set there. `Failed` when the
+    /// source does not allow it (`allow_remote_app_modes`) or runs an older core.
+    pub async fn set_remote_notification_app_mode(&self, source: &str, app_id: &str, mode: NotificationAppMode) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.set_remote_notification_app_mode(source, app_id, mode).await
+    }
+
+    /// The activity record of one device (or all), newest first. `limit` 0 means 100, at most 500.
+    pub fn list_activity(&self, device_id: Option<&str>, before_id: Option<u64>, limit: u32) -> Result<Vec<ActivityEntry>> {
+        self.inner.list_activity(device_id, before_id, limit)
+    }
+
+    /// Deletes the activity of one device (or all). Returns how many entries.
+    pub fn clear_activity(&self, device_id: Option<&str>) -> Result<u32> {
+        self.inner.clear_activity(device_id)
+    }
+
+    /// A shell's own activity entry (`kind`: 1 to 64 bytes of a-z, 0-9 and _).
+    pub fn add_activity(&self, kind: &str, device_id: Option<&str>, detail: HashMap<String, String>) -> Result<ActivityEntry> {
+        self.inner.add_activity(kind, device_id, detail)
+    }
+
+    // ---------------------------------------------------------------- phase 3: SMS (source)
+
+    /// New and changed messages of this phone (at most 500 per call), also for the first import.
+    /// Needs `HubConfig.sms_source`.
+    pub fn sms_upsert(&self, messages: Vec<PostedSms>) -> Result<()> {
+        self.inner.sms_upsert(messages)
+    }
+
+    /// Messages deleted on this phone.
+    pub fn sms_removed(&self, ids: Vec<String>) -> Result<()> {
+        self.inner.sms_removed(ids)
+    }
+
+    /// This phone's messaging app (for the duplicate rule) and its SIMs.
+    pub fn sms_set_info(&self, default_app_id: Option<String>, sims: Vec<SimInfo>) -> Result<()> {
+        self.inner.sms_set_info(default_app_id, sims)
+    }
+
+    /// The answer to `sms_send_requested`.
+    pub async fn sms_send_result(&self, request_id: &str, ok: bool, error: Option<String>, message_id: Option<String>) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.sms_send_result(request_id, ok, error, message_id).await
+    }
+
+    // ---------------------------------------------------------------- phase 3: SMS (sink)
+
+    /// Conversations of a phone, newest first. Page with the last thread's `last.time` and
+    /// `thread`. `query` matches names, addresses and text, ignoring case.
+    pub fn list_sms_threads(
+        &self,
+        source: &str,
+        before_time: Option<u64>,
+        before_thread: Option<&str>,
+        limit: u32,
+        query: Option<&str>,
+    ) -> Result<Vec<SmsThread>> {
+        self.inner.list_sms_threads(source, before_time, before_thread, limit, query)
+    }
+
+    /// Messages of a conversation, newest first. Page with the last message's `time` and `id`.
+    pub fn list_sms(&self, source: &str, thread: &str, before_time: Option<u64>, before_id: Option<&str>, limit: u32) -> Result<Vec<SmsMessage>> {
+        self.inner.list_sms(source, thread, before_time, before_id, limit)
+    }
+
+    /// Asks the phone to send a message. Returns at once in state `queued`; progress arrives as
+    /// `sms_send_changed`. `Unreachable` when the phone is not connected (nothing is queued).
+    pub async fn send_sms(&self, source: &str, address: &str, body: &str, sim: Option<u32>) -> Result<SmsSendRequest> {
+        self.inner.ensure_running()?;
+        self.inner.send_sms(source, address, body, sim).await
+    }
+
+    /// Marks a conversation read here at once and asks the phone to.
+    pub async fn sms_mark_read(&self, source: &str, thread: &str) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.sms_mark_read(source, thread).await
+    }
+
+    pub fn list_sms_sims(&self, source: &str) -> Result<Vec<SimInfo>> {
+        self.inner.list_sms_sims(source)
+    }
+
+    /// A phone's messaging and dialler apps, so their own notifications can be left out of its
+    /// notification list (Messages and Calls show the same). `phone_apps_changed` when it changes.
+    pub fn get_phone_apps(&self, source: &str) -> Result<PhoneApps> {
+        self.inner.get_phone_apps(source)
+    }
+
+    /// Deletes this device's copy of a phone's messages (or of every phone's).
+    pub fn clear_sms_history(&self, source: Option<&str>) -> Result<()> {
+        self.inner.clear_sms_history(source)
+    }
+
+    pub fn get_sms_settings(&self) -> SmsSettings {
+        self.inner.get_sms_settings()
+    }
+
+    pub fn update_sms_settings(&self, patch: SmsSettingsPatch) -> Result<SmsSettings> {
+        self.inner.update_sms_settings(&patch)
+    }
+
+    // ---------------------------------------------------------------- phase 3: calls
+
+    /// The full list of calls in progress on this phone, on every change. Needs
+    /// `HubConfig.calls_source`.
+    pub fn calls_set(&self, calls: Vec<PostedCall>) -> Result<()> {
+        self.inner.calls_set(calls)
+    }
+
+    /// This phone's dialler app (for the duplicate rule).
+    pub fn calls_set_info(&self, dialer_app_id: Option<String>) -> Result<()> {
+        self.inner.calls_set_info(dialer_app_id)
+    }
+
+    /// Entries of this phone's call log (at most 500 per call); only changes are stored and sent.
+    pub fn call_log_upsert(&self, records: Vec<PostedCallRecord>) -> Result<()> {
+        self.inner.call_log_upsert(records)
+    }
+
+    /// Entries deleted from this phone's call log.
+    pub fn call_log_removed(&self, ids: Vec<String>) -> Result<()> {
+        self.inner.call_log_removed(ids)
+    }
+
+    /// The answer to `call_action_requested` and `dial_requested`.
+    pub async fn call_request_result(&self, request_id: &str, ok: bool, error: Option<String>) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.call_request_result(request_id, ok, error).await
+    }
+
+    /// Calls in progress on one phone, or (`None`) on every connected one.
+    pub fn list_calls(&self, source: Option<&str>) -> Result<Vec<CallInfo>> {
+        self.inner.list_calls(source)
+    }
+
+    /// Asks the phone for an action on a call; returns when it confirms (`Failed` with its
+    /// reason, or after 10 s without an answer).
+    pub async fn call_action(&self, source: &str, call_id: &str, action: CallAction) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.call_action(source, call_id, action).await
+    }
+
+    /// Asks the phone to place a call; returns when it confirms.
+    pub async fn dial(&self, source: &str, number: &str, sim: Option<u32>) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.dial(source, number, sim).await
+    }
+
+    /// A phone's call history, newest first. Page with the last record's `time` and `id`.
+    pub fn list_call_history(
+        &self,
+        source: &str,
+        before_time: Option<u64>,
+        before_id: Option<&str>,
+        limit: u32,
+        query: Option<&str>,
+    ) -> Result<Vec<CallRecord>> {
+        self.inner.list_call_history(source, before_time, before_id, limit, query)
+    }
+
+    // ---------------------------------------------------------------- phase 3: media
+
+    /// The full current state of what plays here. Needs `HubConfig.media_source`.
+    pub fn media_set(&self, sessions: Vec<PostedMediaSession>, volume: Option<MediaVolume>) -> Result<()> {
+        self.inner.media_set(sessions, volume)
+    }
+
+    /// The picture for an `art_key` the core asked for (`media_art_requested`).
+    pub fn media_art(&self, art_key: &str, image: Vec<u8>) -> Result<()> {
+        self.inner.media_art(art_key, image)
+    }
+
+    /// What plays on every connected source that reported.
+    pub fn list_media(&self) -> Vec<MediaState> {
+        self.inner.list_media()
+    }
+
+    pub fn get_media(&self, source: &str) -> Result<Option<MediaState>> {
+        self.inner.get_media(source)
+    }
+
+    pub async fn media_command(&self, source: &str, session_id: &str, action: MediaAction, position_ms: Option<u64>) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.media_command(source, session_id, action, position_ms).await
+    }
+
+    pub async fn set_media_volume(&self, source: &str, level: u32) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.set_media_volume(source, level).await
+    }
+
+    /// Path of a media picture (`<data_dir>/art/<hash>.png|jpg`), or `None` until fetched.
+    pub fn get_media_art(&self, hash: &str) -> Result<Option<String>> {
+        self.inner.get_media_art(hash)
+    }
+
+    /// The picture's bytes (PNG or JPEG), or `None` until fetched.
+    pub fn get_media_art_bytes(&self, hash: &str) -> Result<Option<Vec<u8>>> {
+        self.inner.get_media_art_bytes(hash)
+    }
+
+    // ---------------------------------------------------------------- phase 3: storage
+
+    /// Android: the shell's provider over shared storage; `None`: nothing is served (desktops:
+    /// the built-in provider over `StorageSettings.shared_folders`).
+    pub fn set_storage_provider(&self, provider: Option<Arc<dyn crate::browse::StorageProvider>>) {
+        self.inner.set_storage_provider(provider)
+    }
+
+    pub fn get_storage_settings(&self) -> StorageSettings {
+        self.inner.get_storage_settings()
+    }
+
+    pub fn update_storage_settings(&self, patch: StorageSettingsPatch) -> Result<StorageSettings> {
+        self.inner.update_storage_settings(&patch)
+    }
+
+    /// The roots another device serves. `Unreachable` when it is not connected.
+    pub async fn storage_roots(&self, device_id: &str) -> Result<Vec<StorageRoot>> {
+        self.inner.ensure_running()?;
+        self.inner.storage_roots(device_id).await
+    }
+
+    /// One page of a folder of another device: folders first. `limit` 0 means 200, at most 500.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn storage_list(
+        &self,
+        device_id: &str,
+        root: &str,
+        path: &str,
+        cursor: Option<&str>,
+        limit: u32,
+        sort: StorageSort,
+        descending: bool,
+    ) -> Result<StorageListing> {
+        self.inner.ensure_running()?;
+        self.inner.storage_list(device_id, root, path, cursor, limit, sort, descending).await
+    }
+
+    /// Path of a cached thumbnail in `<data_dir>/thumbs/`, or `None` when there is none.
+    pub async fn storage_thumbnail(&self, device_id: &str, root: &str, path: &str, max_px: u32) -> Result<Option<String>> {
+        self.inner.ensure_running()?;
+        self.inner.storage_thumbnail(device_id, root, path, max_px).await
+    }
+
+    pub async fn storage_thumbnail_bytes(&self, device_id: &str, root: &str, path: &str, max_px: u32) -> Result<Option<Vec<u8>>> {
+        self.inner.ensure_running()?;
+        self.inner.storage_thumbnail_bytes(device_id, root, path, max_px).await
+    }
+
+    /// Copies files and folders of another device here: an incoming transfer with
+    /// `origin: storage`. `dest_dir` `None`: the receive folder (or the shell's writer).
+    pub async fn storage_fetch(&self, device_id: &str, root: &str, paths: &[String], dest_dir: Option<&str>) -> Result<Transfer> {
+        self.inner.ensure_running()?;
+        self.inner.storage_fetch(device_id, root, paths, dest_dir).await
+    }
+
+    /// Fetches one file (at most 256 MiB) into `<data_dir>/open/` and returns its path.
+    pub async fn storage_open(&self, device_id: &str, root: &str, path: &str) -> Result<String> {
+        self.inner.ensure_running()?;
+        self.inner.storage_open(device_id, root, path).await
+    }
+
+    /// `send_files` into a folder of the other device (its root must be writable).
+    pub async fn send_files_to(&self, device_id: &str, paths: &[String], root: &str, dir_path: &str) -> Result<Transfer> {
+        self.inner.ensure_running()?;
+        self.inner.send_files_to(device_id, paths, root, dir_path).await
+    }
+
+    // ---------------------------------------------------------------- phase 3: screen
+
+    /// Asks a device to share its screen; packets go to `sink`. Returns at once in `requesting`.
+    pub async fn screen_start(&self, device_id: &str, request: ScreenRequest, sink: Arc<dyn crate::screen::ScreenPacketSink>) -> Result<ScreenSession> {
+        self.inner.ensure_running()?;
+        self.inner.screen_start(device_id, request, sink).await
+    }
+
+    /// Stops a session of either role.
+    pub async fn screen_stop(&self, session_id: &str) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.screen_stop(session_id).await
+    }
+
+    /// Input for a live session with control `touch` (dropped otherwise).
+    pub async fn screen_input(&self, session_id: &str, events: Vec<ScreenInput>) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.screen_input(session_id, events).await
+    }
+
+    pub async fn screen_request_keyframe(&self, session_id: &str) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.screen_request_keyframe(session_id).await
+    }
+
+    pub fn list_screen_sessions(&self) -> Vec<ScreenSession> {
+        self.inner.list_screen_sessions()
+    }
+
+    /// The user agreed; the capture runs. Needs `HubConfig.screen_source`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn screen_accept(
+        &self,
+        session_id: &str,
+        width: i32,
+        height: i32,
+        rotation: i32,
+        audio: bool,
+        control: ScreenControl,
+        handler: Arc<dyn crate::screen::ScreenSourceHandler>,
+    ) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.screen_accept(session_id, width, height, rotation, audio, control, handler).await
+    }
+
+    pub async fn screen_decline(&self, session_id: &str, reason: &str) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.screen_decline(session_id, reason).await
+    }
+
+    /// A video packet from the encoder (H.264 Annex B; `config`: SPS and PPS). Never blocks for long.
+    pub fn screen_push_video(&self, session_id: &str, config: bool, key: bool, pts_us: i64, data: Vec<u8>) -> Result<()> {
+        self.inner.screen_push_video(session_id, config, key, pts_us, data)
+    }
+
+    /// An Opus packet. Never blocks for long.
+    pub fn screen_push_audio(&self, session_id: &str, pts_us: i64, data: Vec<u8>) -> Result<()> {
+        self.inner.screen_push_audio(session_id, pts_us, data)
+    }
+
+    /// The device turned or resized, or what it accepts as input changed.
+    pub async fn screen_source_changed(&self, session_id: &str, width: i32, height: i32, rotation: i32, control: ScreenControl) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.screen_source_changed(session_id, width, height, rotation, control).await
+    }
+
+    /// The user stopped sharing on this device.
+    pub async fn screen_end(&self, session_id: &str, reason: &str) -> Result<()> {
+        self.inner.ensure_running()?;
+        self.inner.screen_end(session_id, reason).await
+    }
+
     /// Test hook: closes every connection abruptly, as a network loss would. The connection
     /// manager reconnects by itself.
     #[doc(hidden)]
@@ -658,7 +1062,8 @@ impl Inner {
             platform: Platform::current(),
             app_version: self.app_version.clone(),
             status: self.status.current(),
-            capabilities: self.own_caps.clone(),
+            capabilities: self.own_caps(),
+            model: self.model.clone(),
         }
     }
 
@@ -773,5 +1178,27 @@ impl Inner {
             let _ = tokio::time::timeout(Duration::from_secs(3), net.ep.close()).await;
         }
         self.ev.info("stopped");
+    }
+}
+
+/// Waits the core uses that tests shorten (`StartOptions::timing`).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timing {
+    /// Offline this long before `disconnected` is recorded.
+    pub disconnect_grace: Duration,
+    /// A screen request nobody answers ends after this long.
+    pub consent_timeout: Duration,
+    /// A screen session whose connection is lost ends after this long.
+    pub lost_grace: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing {
+            disconnect_grace: crate::activity::DISCONNECT_GRACE,
+            consent_timeout: crate::screen::CONSENT_TIMEOUT,
+            lost_grace: crate::screen::LOST_GRACE,
+        }
     }
 }

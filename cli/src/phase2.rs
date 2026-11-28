@@ -44,7 +44,7 @@ impl Cmd {
         let mut c = Cmd::default();
         let mut it = tokens.iter();
         while let Some(t) = it.next() {
-            if let Some((name, takes)) = FLAGS.iter().find(|(n, _)| n == t) {
+            if let Some((name, takes)) = FLAGS.iter().chain(crate::phase3::FLAGS).chain(crate::simulate::FLAGS).find(|(n, _)| n == t) {
                 let v = if *takes { it.next().ok_or(format!("{name} needs a value"))?.clone() } else { String::new() };
                 c.flags.entry(name.to_string()).or_default().push(v);
             } else if t.starts_with("--") {
@@ -56,23 +56,23 @@ impl Cmd {
         Ok(c)
     }
 
-    fn has(&self, f: &str) -> bool {
+    pub fn has(&self, f: &str) -> bool {
         self.flags.contains_key(f)
     }
 
-    fn get(&self, f: &str) -> Option<&str> {
+    pub fn get(&self, f: &str) -> Option<&str> {
         self.flags.get(f).and_then(|v| v.last()).map(String::as_str)
     }
 
-    fn all(&self, f: &str) -> Vec<String> {
+    pub fn all(&self, f: &str) -> Vec<String> {
         self.flags.get(f).cloned().unwrap_or_default()
     }
 
-    fn bool(&self, f: &str) -> Result<Option<bool>, String> {
+    pub fn bool(&self, f: &str) -> Result<Option<bool>, String> {
         self.get(f).map(parse_bool).transpose()
     }
 
-    fn num<T: std::str::FromStr>(&self, f: &str) -> Result<Option<T>, String> {
+    pub fn num<T: std::str::FromStr>(&self, f: &str) -> Result<Option<T>, String> {
         self.get(f).map(|v| v.parse::<T>().map_err(|_| format!("{f}: not a number: {v}"))).transpose()
     }
 }
@@ -308,6 +308,7 @@ pub async fn execute(hub: &Hub, c: &Cmd, one_shot: bool) -> Option<Result<(), St
                 show_from_others: c.bool("--show-from-others")?,
                 history_days: c.num("--history-days")?,
                 silent_devices: None,
+                allow_remote_app_modes: c.bool("--allow-remote-modes")?,
             };
             let s = hub.update_notification_settings(patch).map_err(e)?;
             println!(">>> {}", serde_json::to_string(&s).unwrap_or_default());
